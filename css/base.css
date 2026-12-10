@@ -6,7 +6,7 @@ p { max-width:68ch; margin:0 0 12px }
 a { color:var(--palm); text-underline-offset:3px }
 img,svg { max-width:100%; vertical-align:middle }
 button,input,select,textarea { font:inherit }
-button,.button { display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:8px 14px; border:1px solid transparent; border-radius:10px; background:var(--navy); color:white; font-weight:700; line-height:1.18; text-align:center; text-decoration:none; cursor:pointer }
+button,.button { display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:8px 14px; border:1px solid transparent; border-radius:999px; background:var(--navy); color:white; font-weight:700; line-height:1.18; text-align:center; text-decoration:none; cursor:pointer }
 button:disabled { opacity:.52; cursor:default }
 .primary { background:var(--gold); color:var(--navy) }
 .secondary { border-color:var(--line); background:var(--white); color:var(--navy) }
@@ -19,9 +19,9 @@ textarea { resize:vertical }
 .field :is(input,textarea,select) { font-weight:400 }
 .actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center }
 .brand { display:inline-flex; min-height:44px; align-items:center; color:inherit; font-weight:800; letter-spacing:.09em; text-decoration:none; font-size:.86rem }
-.message { min-height:100dvh; background:linear-gradient(155deg,var(--navy) 14%,#104557); color:white; padding:16px max(20px,calc((100vw - 1060px)/2)); display:grid; grid-template-rows:auto 1fr; justify-items:start }
+.message { min-height:100dvh; background:linear-gradient(155deg,var(--surf),white); color:var(--navy); padding:16px max(20px,calc((100vw - 1060px)/2)); display:grid; grid-template-rows:auto 1fr; justify-items:start }
 .message-body { align-self:center; padding:40px 0 80px }
-.message-body p { color:#d6e8eb }
+.message-body p { color:var(--ink-soft) }
 .notice { position:fixed; z-index:10; right:12px; bottom:calc(84px + env(safe-area-inset-bottom)); width:max-content; max-width:calc(100% - 24px); pointer-events:none }
 .toast { display:flex; align-items:center; gap:10px; padding:12px 16px; border-radius:12px; background:var(--navy); color:white; box-shadow:var(--shadow); pointer-events:auto }
 .toast button { background:var(--gold); color:var(--navy) }

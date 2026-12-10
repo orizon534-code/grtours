@@ -20,7 +20,7 @@ export function readCoordinates(value) {
 }
 
 export async function encodePhoto(file,{width=1200,height=1600,quality=.8,targetBytes=Infinity}={}) {
-  const image=await createImageBitmap(file);
+  const image=await createImageBitmap(file).catch(() => { throw new Error("IMAGE_ENCODING"); });
   const scale=Math.min(1,width/image.width,height/image.height);
   const canvas=document.createElement("canvas");
   const context=canvas.getContext("2d");

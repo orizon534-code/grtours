@@ -38,7 +38,18 @@
 .editor-form,.day-editor { display:grid; gap:16px }
 .day-editor > button { justify-self:start }
 .form-grid { display:grid; gap:12px; grid-template-columns:1fr }
+.share-primary { background:var(--whatsapp); color:white; min-height:48px }
+.trip-share .share-primary { flex:1 }
+.no-photo { display:inline-block; margin:3px 0; padding:2px 7px; border-radius:999px; background:#ffe2a1; color:var(--navy); font-size:.72rem; font-weight:700; white-space:nowrap }
+.editor-stop summary .no-photo { display:block; width:max-content }
+.missing-filter { display:flex; gap:8px; align-items:center; align-self:end; min-height:44px; font-size:.875rem }
+.admin-main .link-panel,.admin-main .form-panel,.photo-link-box { background:var(--glass); border-color:white; box-shadow:var(--shadow); border-radius:var(--radius) }
 .photo-field { display:grid; gap:8px; min-width:0 }
+.photo-actions { display:flex; flex-wrap:wrap; gap:8px }
+.photo-actions > button { flex:1 1 auto; padding-inline:10px }
+.photo-link-box { display:grid; gap:8px; min-width:0; padding:12px; border:1px solid var(--line); border-radius:12px }
+.photo-link-box > button { justify-self:start }
+.photo-link-box .error:empty,.photo-status:empty { display:none }
 .photo-preview:empty { display:none }
 .photo-preview img { width:160px; height:90px; object-fit:cover; border-radius:10px }
 .editor-day > button { margin-top:12px }

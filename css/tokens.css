@@ -1,9 +1,12 @@
-@import url("https://fonts.googleapis.com/css2?family=Bitter:wght@700;800&family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+Kannada:wght@400;600&display=swap");
-
 :root {
-  color-scheme: light; --navy:#0B1F44; --surf:#EAF4F3; --gold:#F5A400; --palm:#12634A;
-  --lagoon:#1B8A8F; --alert:#B3261E; --white:#fff; --ink-soft:#42546B;
-  --line:#bdcfce; --shadow:0 12px 32px #0b1f441a; --radius:14px;
-  --body:"DM Sans","Noto Sans Kannada",system-ui,sans-serif;
-  --heading:"Bitter","Noto Sans Kannada",Georgia,serif;
+  color-scheme:light;
+  --navy:#0B1F44; --surf:#E9F3FF; --gold:#F5B31B; --palm:#0B1F44;
+  --lagoon:#466795; --alert:#A52032; --red:#D52A33; --whatsapp:#087943;
+  --white:#fff; --ink-soft:#455872; --line:#c6d5e8;
+  --glass:rgba(255,255,255,.72); --shadow:0 12px 40px rgba(11,31,68,.12);
+  --glass-pill:linear-gradient(180deg,rgba(255,255,255,.78),rgba(220,235,250,.45));
+  --glass-outline:inset 0 1px 1px rgba(255,255,255,.95),inset 0 -2px 4px rgba(14,42,92,.08);
+  --radius:20px;
+  --body:Inter,"Segoe UI","Noto Sans Kannada","Nirmala UI",sans-serif;
+  --heading:var(--body);
 }
