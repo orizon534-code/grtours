@@ -1,10 +1,10 @@
 import { s } from "./strings.js";
 import { el, button, field } from "./utils.js";
 
-const maxBytes = 15 * 1024 * 1024;
+export const maxPhotoBytes = 15 * 1024 * 1024;
 const resize = {width:1200,height:1200,quality:.8,targetBytes:140000};
 
-async function fetchPhoto(value) {
+export async function fetchPhoto(value) {
   let url;
   try { url = new URL(value.trim()); }
   catch { throw new Error(s.photoUnusable); }
@@ -35,7 +35,7 @@ async function fetchPhoto(value) {
     await response.body?.cancel().catch(() => {});
     throw new Error(s.photoPageLink);
   }
-  if (!type.startsWith("image/") || type === "image/svg+xml" || length > maxBytes || !response.body) {
+  if (!type.startsWith("image/") || type === "image/svg+xml" || length > maxPhotoBytes || !response.body) {
     await response.body?.cancel().catch(() => {});
     throw new Error(s.photoUnusable);
   }
@@ -50,7 +50,7 @@ async function fetchPhoto(value) {
       catch { throw new Error(s.photoLinkBlocked); }
       if (result.done) break;
       bytes += result.value.byteLength;
-      if (bytes > maxBytes) {
+      if (bytes > maxPhotoBytes) {
         await reader.cancel().catch(() => {});
         throw new Error(s.photoUnusable);
       }
@@ -59,6 +59,13 @@ async function fetchPhoto(value) {
   } finally { reader.releaseLock(); }
   if (!bytes) throw new Error(s.photoUnusable);
   return new Blob(chunks,{type});
+}
+
+export async function uploadRemotePhoto(file, upload) {
+  try { return await upload(file,resize); }
+  catch (failure) {
+    throw new Error(failure.message === "IMAGE_ENCODING" ? s.photoUnusable : s.photoFailed);
+  }
 }
 
 export function photoLink(upload, onSaved, setPending) {
@@ -89,9 +96,9 @@ export function photoLink(upload, onSaved, setPending) {
       try { file = await fetchPhoto(input.value); }
       catch (failure) { error.textContent = failure.message; return; }
       let saved;
-      try { saved = await upload(file,resize); }
+      try { saved = await uploadRemotePhoto(file,upload); }
       catch (failure) {
-        error.textContent = failure.message === "IMAGE_ENCODING" ? s.photoUnusable : s.photoFailed;
+        error.textContent = failure.message;
         return;
       }
       onSaved(saved);

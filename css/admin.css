@@ -1,15 +1,15 @@
-.admin-shell { min-height:100dvh; display:grid; grid-template-rows:auto 1fr }
-.admin-header { background:var(--navy); color:white; display:flex; justify-content:space-between; align-items:center; padding:8px 16px; gap:8px }
+.admin-shell { --admin-dock:calc(64px + var(--safe-bottom)); min-height:var(--screen-height); min-width:0; display:grid; grid-template-rows:auto 1fr }
+.admin-header { background:var(--navy); color:white; display:flex; justify-content:space-between; align-items:center; padding:calc(8px + var(--safe-top)) calc(16px + var(--safe-right)) 8px calc(16px + var(--safe-left)); gap:8px; flex-wrap:wrap }
 .admin-header span { color:#c8dce5; font-size:.85rem }
-.admin-main { min-width:0; width:min(100%,1160px); margin-inline:auto; padding:24px 16px calc(92px + env(safe-area-inset-bottom)) }
-.admin-nav { position:fixed; bottom:0; inset-inline:0; z-index:5; display:grid; grid-template-columns:repeat(3,1fr); gap:8px; padding:8px 12px calc(8px + env(safe-area-inset-bottom)); background:var(--navy) }
-.nav-link { background:transparent; color:white }
+.admin-main { min-width:0; width:100%; max-width:1200px; margin-inline:auto; padding:clamp(14px,4vw,32px) calc(12px + var(--safe-right)) calc(var(--admin-dock) + 42px) calc(12px + var(--safe-left)) }
+.admin-nav { position:fixed; bottom:0; inset-inline:0; z-index:5; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:8px calc(10px + var(--safe-right)) calc(8px + var(--safe-bottom)) calc(10px + var(--safe-left)); background:var(--navy) }
+.nav-link { background:transparent; color:white; padding-inline:6px; font-size:.875rem }
 .nav-link[aria-current=page] { background:var(--gold); color:var(--navy) }
 .page-heading { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; justify-content:space-between; margin:0 0 16px }
 .page-heading :is(h1,h2) { margin:0 }
-.login { display:grid; min-height:100dvh; align-content:start; grid-template-rows:auto 1fr }
-.login-brand { padding:8px 16px; background:var(--navy); color:white }
-.login-form { display:grid; align-self:center; gap:14px; max-width:400px; width:calc(100% - 32px); margin:32px auto; background:white; padding:24px; border-radius:var(--radius); box-shadow:var(--shadow) }
+ .login { display:grid; min-height:var(--screen-height); align-content:start; grid-template-rows:auto 1fr }
+.login-brand { padding:calc(8px + var(--safe-top)) calc(16px + var(--safe-right)) 8px calc(16px + var(--safe-left)); background:var(--navy); color:white }
+.login-form { display:grid; align-self:center; gap:14px; max-width:400px; width:calc(100% - 32px - var(--safe-left) - var(--safe-right)); margin:32px auto calc(32px + var(--safe-bottom)); background:white; padding:24px; border-radius:var(--radius); box-shadow:var(--shadow) }
 .login-form :is(h1,p) { margin:0 }
 .login-form .error:empty { display:none }
 .metrics { display:grid; grid-template-columns:repeat(3,1fr); padding:12px 0; border-block:1px solid var(--line); margin:0 0 16px }
@@ -45,10 +45,46 @@
 .missing-filter { display:flex; gap:8px; align-items:center; align-self:end; min-height:44px; font-size:.875rem }
 .admin-main .link-panel,.admin-main .form-panel,.photo-link-box { background:var(--glass); border-color:white; box-shadow:var(--shadow); border-radius:var(--radius) }
 .photo-field { display:grid; gap:8px; min-width:0 }
-.photo-actions { display:flex; flex-wrap:wrap; gap:8px }
-.photo-actions > button { flex:1 1 auto; padding-inline:10px }
+.photo-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+.photo-actions > button { width:100%; padding-inline:7px; font-size:.875rem }
+.photo-actions > button:nth-of-type(3) { grid-column:1/-1 }
+@media(min-width:620px) {
+  .photo-actions { grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .photo-actions > button:nth-of-type(3) { grid-column:auto }
+}
+.starter-photos { display:grid; gap:12px; margin-top:24px }
+.starter-photos > h2,.starter-photos > p,.starter-status:empty,.free-photo-picker > p:empty { margin:0 }
+.starter-photos > p:empty,.starter-failures:empty,.starter-status:empty,.free-photo-picker > p:empty { display:none }
+.starter-row { display:grid; gap:8px; padding-top:12px; border-top:1px solid var(--line) }
+.starter-row h3 { margin:0; font-size:1rem }
+.starter-status { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:.875rem }
+.starter-grid,.free-photo-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+.starter-option,.free-photo-picker,.free-photo-detail { display:grid; gap:8px; min-width:0 }
+.starter-media { position:relative; height:120px; display:grid; place-items:center; background:var(--surf); border-radius:12px; overflow:hidden }
+.starter-media img { width:100%; height:100%; object-fit:cover }
+.starter-media span { padding:6px; text-align:center; font-size:.8125rem }
+.starter-option button,.free-photo-grid button { width:100%; border-radius:12px; font-size:.8125rem }
+.free-photo-form { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:8px }
+.free-photo-grid .free-photo-result { display:grid; gap:6px; justify-items:center; align-content:start; padding:5px; text-align:center }
+.free-thumbnail { width:100%; aspect-ratio:4/3; object-fit:cover; background:var(--surf); border-radius:8px }
+.free-large-photo { width:100%; height:auto; max-height:50svh; object-fit:contain; background:var(--surf); border-radius:12px }
+.starter-failures li+li { margin-top:6px }
+@media(max-width:339px) { .photo-actions { grid-template-columns:minmax(0,1fr) } }
 .photo-link-box { display:grid; gap:8px; min-width:0; padding:12px; border:1px solid var(--line); border-radius:12px }
 .photo-link-box > button { justify-self:start }
+.admin-main :is(form,.form-grid,.editor-day,.photo-field,.trip-row,.place-row,.link-panel)>* { min-width:0 }
+@media(max-width:600px) {
+  .trip-row,.place-row { background:#ffffffe0; padding:12px; margin-block:8px; border:1px solid var(--line); border-radius:16px }
+  .page-heading > button,.login-form > button,.day-editor > button,.form-grid > button,.photo-link-box > button,.savebar button { width:100% }
+  .trip-share > * { flex:1 1 10rem }
+  .editor-form .form-panel { padding:clamp(10px,3.5vw,16px) }
+  .stop-quick-actions > .field { flex:1 0 100% }
+  .stop-quick-actions > button { flex:1 1 7rem }
+  .editor-stop summary { grid-template-columns:minmax(0,1fr) auto; padding-right:18px }
+  .editor-stop summary .time { grid-column:1/-1 }
+  .editor-stop summary > strong { grid-column:1 }
+  .editor-stop summary > .muted { grid-column:2 }
+}
 .photo-link-box .error:empty,.photo-status:empty { display:none }
 .photo-preview:empty { display:none }
 .photo-preview img { width:160px; height:90px; object-fit:cover; border-radius:10px }
@@ -62,6 +98,7 @@
 .stop-form { padding:4px 0 16px }
 .savebar { display:flex; align-items:center; justify-content:flex-end; gap:8px }
 .savebar span { flex:1 }
+@media(max-width:600px) { .savebar { flex-wrap:wrap } .savebar span:empty { display:none } }
 .picker-filter { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,115px); gap:8px }
 .place-form { display:grid; gap:15px }
 .place-form .stack { gap:6px }
@@ -90,13 +127,13 @@
 }
 @media(min-width:900px) {
   .admin-shell {grid-template-columns:185px minmax(0,1fr)}
-  .admin-header {grid-column:1/-1;padding-inline:24px}
-  .admin-nav {position:sticky;top:0;bottom:auto;align-self:start;height:calc(100dvh - 60px);grid-template-columns:1fr;grid-auto-rows:min-content;padding:16px 12px}
-  .admin-main {padding:32px}
+  .admin-header {grid-column:1/-1;padding-inline:calc(24px + var(--safe-left)) calc(24px + var(--safe-right))}
+  .admin-nav {position:sticky;top:0;bottom:auto;align-self:start;height:calc(var(--screen-height) - 60px - var(--safe-top)); overflow:auto;grid-template-columns:1fr;grid-auto-rows:min-content;padding:16px 12px}
+  .admin-main {padding:32px calc(24px + var(--safe-right)) calc(32px + var(--safe-bottom)) 24px}
   .trip-row {grid-template-columns:minmax(190px,1fr) minmax(0,1.5fr)}
   .notice {bottom:24px}
 }
 @media(prefers-reduced-motion:reduce) { .switch input::after {transition:none} }
 
-.savebar { position:sticky; z-index:2; bottom:calc(60px + env(safe-area-inset-bottom)); padding:8px 0; background:var(--surf); border-top:1px solid var(--line) }
+.savebar { position:sticky; z-index:2; bottom:var(--admin-dock); padding:8px 0; background:var(--surf); border-top:1px solid var(--line) }
 @media(min-width:900px) { .savebar {bottom:0} }

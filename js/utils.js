@@ -65,10 +65,25 @@ export function notify(messageText, action, duration = 4500) {
 export function sheet(title, content) {
   const dialog = el("dialog", {class:"sheet", "aria-label":title}, el("div", {class:"sheet-head"},
     el("h2", {}, title), button(s.close, () => dialog.close(), "secondary")), content);
-  dialog.addEventListener("close", () => dialog.remove());
+  const viewport=window.visualViewport;
+  const fit=() => {
+    if (!viewport) return;
+    dialog.style.setProperty("--sheet-viewport", Math.round(viewport.height)+"px");
+    dialog.style.setProperty("--sheet-keyboard", Math.max(0,innerHeight-viewport.height-viewport.offsetTop)+"px");
+  };
+  dialog.addEventListener("close", () => {
+    viewport?.removeEventListener("resize",fit);
+    viewport?.removeEventListener("scroll",fit);
+    dialog.remove();
+    if (!document.querySelector("dialog[open]")) document.documentElement.classList.remove("sheet-open");
+  });
   dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
   document.body.append(dialog);
   dialog.showModal();
+  document.documentElement.classList.add("sheet-open");
+  fit();
+  viewport?.addEventListener("resize",fit);
+  viewport?.addEventListener("scroll",fit);
   return dialog;
 }
 export function confirmAction(title, label) {

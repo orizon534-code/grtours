@@ -56,6 +56,12 @@ export async function savePlace(place) {
   const table = (await connection()).from("places");
   return data((id ? table.update(values).eq("id",id) : table.insert(values)).select().single());
 }
+export async function setPlacePhoto(place,image_url) {
+  const table = (await connection()).from("places");
+  const update = table.update({image_url}).eq("id",place.id).eq("name",place.name);
+  const match = place.image_url == null ? update.is("image_url",null) : update.eq("image_url",place.image_url);
+  return data(match.select().maybeSingle());
+}
 export async function deletePlace(id) {
   return data((await connection()).from("places").delete().eq("id",id));
 }

@@ -18,9 +18,14 @@ export function customerPhoto(value) {
 export function media(stop,cls,priority=false,plain=false) {
   const source=customerPhoto(stop?.image_url);
   const tile=el("div",{class:`trip-media ${cls}`});
-  const fallback=() => tile.replaceChildren(...(plain ? [] : [icon(stop?.category ?? "drive")]));
+  const fallback=() => {
+    tile.classList.remove("has-photo");
+    tile.classList.add("media-fallback");
+    tile.replaceChildren(...(plain ? [] : [icon(stop?.category ?? "drive")]));
+  };
   if (!source) fallback();
   else {
+    tile.classList.add("has-photo");
     const img=photo(source,plain ? "" : stop.title ?? stop.name ?? "",900,675,priority);
     if (priority && plain) img.fetchPriority="high";
     img.addEventListener("error",fallback,{once:true});
@@ -45,6 +50,10 @@ export const mapsURL = stop => "https://www.google.com/maps/search/?api=1&query=
 
 function artwork(file,width,height,cls) {
   return el("img",{src:`../assets/journey/${file}`,width,height,alt:"",decoding:"async",class:cls});
+}
+function loadedVan() {
+  return el("span",{class:"van-full"},artwork("van.webp",516,241,"van-body"),
+    artwork("wheel-r.png",68,68,"van-wheel rear"),artwork("wheel-f.png",70,70,"van-wheel front"));
 }
 function bullets(description) {
   return (description?.trim().match(/[^.!?]+(?:[.!?]+|$)/g) ?? []).map(part => part.trim()).filter(Boolean).slice(0,3);
@@ -75,6 +84,10 @@ export function makeJourney(days, reduce) {
     const tab=button(s.day(i+1),() => {
       const index=items.findIndex(item=>item.day===i+1);
       if (index<0) return;
+      if (flowing) {
+        flowCards[index].scrollIntoView({behavior:"smooth",block:"start"});
+        return;
+      }
       window.scrollTo({top:track.getBoundingClientRect().top+scrollY+index*stepHeight(),behavior:"smooth"});
       rider?.classList.remove("entering");
       if (rider) {
@@ -99,17 +112,95 @@ export function makeJourney(days, reduce) {
   const movingTrack=el("div",{class:"road-track"},line,markers);
   const rider=n>1 && el("div",{class:"van entering","aria-hidden":"true"},
     el("span",{class:"speed-lines"}),artwork("van-empty.webp",900,497,"van-empty"),
-    el("span",{class:"van-full"},artwork("van.webp",516,241,"van-body"),
-      artwork("wheel-r.png",68,68,"van-wheel rear"),artwork("wheel-f.png",70,70,"van-wheel front")));
+    loadedVan());
   const welcome=n>1 && el("div",{class:"road-driver","aria-hidden":"true"},artwork("driver.webp",308,600,"driver-icon"),el("span",{},s.driverGreeting));
   const road=el("div",{class:"journey-road","aria-hidden":"true"},movingTrack,rider,welcome);
   if (n===1) road.hidden=true;
   stage.append(...[nav,infoSlot,imageSlot,road].filter(Boolean));
   const track=el("div",{class:`journey-track ${n===1 ? "single-stop" : ""}`},stage);
   track.style.setProperty("--stops",n);
-  root.append(track);
+  const probe=el("div",{class:"journey-probe","aria-hidden":"true"});
+  const measureSlot=el("div",{class:"journey-measure-cards",inert:true},
+    items.map(({stop,day,last})=>info(stop,day,last)));
+  const budget=el("div",{class:"journey-budget"});
+  const roadBudget=el("div",{class:"road-budget",hidden:n===1});
+  probe.append(measureSlot,budget,roadBudget);
+  root.append(track,probe);
+
+  const flow=el("div",{class:"journey-flow",hidden:true});
+  const flowCards=[];
   let displayed=-1, preloaded=-1, cachedPhoto=null, previousDay=0, active=false;
+  let flowing=false, progress=0, engaged=false, needsMeasure=true, measureFrame=0;
+  let layoutWidth=0, layoutHeight=0, flowOffset=0;
   const stepHeight=() => (track.offsetHeight-stage.offsetHeight)/n || 1;
+
+  function buildFlow() {
+    if (flowCards.length) return;
+    items.forEach(({stop,day,last},index)=>{
+      const strip=n>1 && el("div",{class:"flow-road","aria-hidden":"true"},
+        el("div",{class:"flow-van"},index ? loadedVan() : artwork("van-empty.webp",900,497,"van-empty")),
+        el("span",{class:"gold-chip"},String(index+1)));
+      const card=el("section",{class:"flow-stop glass"},
+        info(stop,day,last),media(stop,"flow-photo",index===0),strip);
+      flowCards.push(card);
+      flow.append(card);
+    });
+    track.append(flow);
+  }
+
+  function layout() {
+    needsMeasure=false;
+    if (!root.isConnected) return;
+    layoutWidth=probe.clientWidth;
+    layoutHeight=budget.offsetHeight;
+    const sideBySide=getComputedStyle(probe).getPropertyValue("--columns").trim()==="2";
+    const card=measureSlot.offsetHeight;
+    const slots=sideBySide ? Math.max(card,120) : card+120;
+    const tabs=nav ? nav.offsetHeight+8 : 0;
+    const roadHeight=n>1 ? roadBudget.offsetHeight+8 : 0;
+    const shouldFlow=slots+tabs+roadHeight+(sideBySide ? 24 : 32)>budget.offsetHeight;
+    const wasFlowing=flowing;
+    const changed=wasFlowing!==shouldFlow;
+    const restore=engaged && n>1;
+    const index=Math.min(n-1,Math.floor(progress+.46));
+    if (changed) {
+      flowing=shouldFlow;
+      track.classList.toggle("flowing",flowing);
+      if (flowing) {
+        buildFlow();
+        if (nav) flow.prepend(nav);
+        flow.hidden=false;
+        stage.hidden=true;
+      } else {
+        if (nav) stage.prepend(nav);
+        flow.hidden=true;
+        stage.hidden=false;
+      }
+    }
+    if (restore) {
+      let target=track.getBoundingClientRect().top+scrollY+progress*stepHeight();
+      if (flowing) {
+        const card=flowCards[index];
+        const offset=wasFlowing ? Math.min(flowOffset,card.offsetHeight-24) : 0;
+        target=card.getBoundingClientRect().top+scrollY-(nav?.offsetHeight || 0)-4+offset;
+      }
+      window.scrollTo({top:Math.max(0,target),behavior:"instant"});
+    }
+  }
+
+  function queueLayout() {
+    needsMeasure=true;
+    if (!measureFrame) measureFrame=requestAnimationFrame(()=>{
+      measureFrame=0;
+      if (needsMeasure) layout();
+      update();
+    });
+  }
+
+  const resize=typeof ResizeObserver==="function" ? new ResizeObserver(queueLayout) : null;
+  resize?.observe(budget);
+  resize?.observe(measureSlot);
+  window.addEventListener("resize",queueLayout);
 
   function show(index) {
     if (index===displayed) return;
@@ -141,8 +232,27 @@ export function makeJourney(days, reduce) {
   observer.observe(stage);
   show(0);
   function update() {
-    if (document.hidden || (!active && displayed>=0) || n===1) return;
-    const progress=Math.max(0,Math.min(n-1,-track.getBoundingClientRect().top/stepHeight()));
+    if (document.hidden || !root.isConnected) return;
+    if (needsMeasure || probe.clientWidth!==layoutWidth || budget.offsetHeight!==layoutHeight) layout();
+    const bounds=track.getBoundingClientRect();
+    engaged=bounds.top<=4 && bounds.bottom>Math.min(innerHeight,stage.offsetHeight || 120);
+    if (flowing) {
+      if (bounds.top>innerHeight || bounds.bottom<0) return;
+      let index=0;
+      const guide=(nav?.offsetHeight || 0)+34;
+      for (let i=1;i<flowCards.length;i++) {
+        if (flowCards[i].getBoundingClientRect().top>guide) break;
+        index=i;
+      }
+      progress=index;
+      const current=flowCards[index];
+      flowOffset=Math.max(0,(nav?.offsetHeight || 0)+4-current.getBoundingClientRect().top);
+      current.style.setProperty("--flow-drive",Math.min(1,flowOffset/current.offsetHeight));
+      show(index);
+      return;
+    }
+    if ((!active && displayed>=0) || n===1) return;
+    progress=Math.max(0,Math.min(n-1,-bounds.top/stepHeight()));
     const index=Math.min(n-1,Math.floor(progress+.46));
     show(index);
     movingTrack.style.transform=`translate3d(${-progress*markerSpace}px,0,0)`;
@@ -158,5 +268,10 @@ export function makeJourney(days, reduce) {
       preloaded=index;
     }
   }
-  return {root,update, dispose:() => observer.disconnect()};
+  return {root,update,dispose:()=>{
+    observer.disconnect();
+    resize?.disconnect();
+    window.removeEventListener("resize",queueLayout);
+    cancelAnimationFrame(measureFrame);
+  }};
 }

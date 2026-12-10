@@ -118,11 +118,19 @@ function hero(trip, first, days, animate) {
   const route=title.match(/^(.+?)(\s+(?:to|via)\s+)(.+)$/i);
   const headline=route ? [el("strong",{},route[1]),route[2],el("strong",{},route[3])] :
     boundary>0 ? [title.slice(0,boundary)," ",el("strong",{},title.slice(boundary+1))] : el("strong",{},title);
-  const logo=el("a",{class:"trip-logo",href:CONFIG.BUSINESS.mainSite},
+  const logo=el("a",{class:"trip-logo",href:CONFIG.BUSINESS.mainSite,"aria-label":s.brand},
     el("span",{class:"gr-wordmark","aria-hidden":"true"},"G",el("i",{},"R")),el("span",{},"Tours & Travels"));
+  const backdrop=media(first,"hero-photo",true,true);
+  const artwork=el("div",{class:"hero-art","aria-hidden":"true"},
+    el("span",{class:"hero-cloud cloud-left"}),el("span",{class:"hero-cloud cloud-right"}),
+    el("div",{class:"hero-road"}),el("div",{class:"hero-illustration"},
+      el("img",{class:"hero-van",src:"../assets/journey/van-empty.webp",width:900,height:497,alt:""}),
+      el("div",{class:"hero-driver"},
+        el("img",{src:"../assets/journey/driver.webp",width:308,height:600,alt:""}),el("span",{},s.driverGreeting))));
   return el("section",{class:"trip-hero"},
-    media(first,"hero-photo",true,true),
+    backdrop,
     el("header",{class:"glass pill-header"},logo,chat(s.book,"button secondary")),
+    artwork,
     el("div",{class:`hero-content wrap ${animate ? "hero-enter" : ""}`},
       el("div",{class:"hero-card glass"},el("p",{class:"greeting"},s.hello(trip.customer_name)),
         el("h1",{},headline),
@@ -176,7 +184,7 @@ function render({first=false}={}) {
     el("a",{href:call(),class:"button secondary floating","aria-label":s.call},contactIcon(false)),
     chat(contactIcon(true),"button whatsapp floating"));
   floating.lastElementChild.setAttribute("aria-label",s.whatsapp);
-  app.replaceChildren(el("main",{},hero(trip,journeyDays.flat()[0],count,!state.introSeen),
+  app.replaceChildren(el("main",{class:"trip-main"},hero(trip,journeyDays.flat()[0],count,!state.introSeen),
     motion.matches || !ordered.length ? null : journey.root,closing,itinerary,planner),floating);
   state.introSeen=true;
   if (!first) {
@@ -299,7 +307,8 @@ function addPlace(day,after) {
     event.preventDefault();
     if (custom.value.trim()) add({name:custom.value.trim(),category:"town"});
   }},field(s.customPlace,custom),el("button",{class:"primary"},s.add));
-  const modal = sheet(s.addPlace,el("div",{class:"picker"},field(s.findPlace,query),results,form));
+  const modal = sheet(s.addPlace,el("div",{class:"picker"},field(s.findPlace,query,"picker-search"),results,form));
+  modal.classList.add("sheet-picker");
   function renderResults() {
     const needle = query.value.trim().toLowerCase();
     const places = state.snapshot.places.filter(place => [place.name,place.region].some(value => value?.toLowerCase().includes(needle)));
@@ -376,6 +385,8 @@ function scrollFrame() {
   frame=requestAnimationFrame(()=>{
     frame=null;
     journey?.update();
+    const upper=document.querySelector(".journey-end") || document.querySelector(".itinerary");
+    app.classList.toggle("itinerary-in-view",Boolean(upper && upper.getBoundingClientRect().top<innerHeight*.55));
   });
 }
 if (!api.configured) app.replaceChildren(setup());

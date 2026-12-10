@@ -1,5 +1,7 @@
 import * as api from "./api.js";
+import { CONFIG } from "../config.js";
 import { photoLink } from "./photo-link.js";
+import { openFreePhoto, starterPhotoCard } from "./free-photos.js";
 import { readCoordinates } from "./place-helpers.js";
 import { s, CATEGORIES, VEHICLES } from "./strings.js";
 import { el, button, link, brand, message, setup, whatsapp, tripURL, sorted, dayCount, dateLabel, imageURL,
@@ -21,6 +23,17 @@ const defaultTrip = () => ({title:"",customer_name:"",customer_phone:"",start_da
 let verified = false, trips = [], places = [], editor, route = "", routeEpoch = 0, unsubscribe;
 let tripFilter = "all", tripQuery = "", placeQuery = "", withoutPhoto = false, pendingUploads = 0, busy = false;
 const switchesInFlight = new Set();
+let starterView;
+const photoPending = pending => { pendingUploads += pending ? 1 : -1; };
+function ownPhotoPath(value) {
+  const source = imageURL(value);
+  if (!source) return "";
+  const url = new URL(source,location.origin);
+  if (url.username || url.password) return "";
+  if (url.origin === location.origin) return source;
+  return url.origin === new URL(CONFIG.SUPABASE_URL).origin &&
+    url.pathname.startsWith("/storage/v1/object/public/trip-images/") ? source : "";
+}
 
 async function boot() {
   if (!api.configured) { app.replaceChildren(setup()); return; }
@@ -105,6 +118,8 @@ window.addEventListener("beforeunload",leaveWarning);
 window.addEventListener("hashchange",() => navigate(location.hash.slice(1) || "trips"));
 
 function shell(content) {
+  starterView?.dispose();
+  starterView = null;
   const [tab] = route.split("/");
   const tabs = [["trips",s.trips],["places",s.places],["account",s.account]];
   const nav = el("nav",{class:"admin-nav","aria-label":s.admin},tabs.map(([key,name]) => button(name,
@@ -269,20 +284,24 @@ function editorForm() {
       el("div",{class:"form-grid"},textField(s.title,"title",{required:true,maxlength:150}),
         textField(s.name,"customer_name",{maxlength:120}),textField(s.phone,"customer_phone",{type:"tel"}),date,travelers,vehicle,
         field(s.welcome,textarea(trip.welcome_note,value => update("welcome_note",value)),"full"),
-        photoField(s.cover,trip.cover_image,value => update("cover_image",value),false))),
+        photoField(s.cover,trip.cover_image,value => update("cover_image",value),() => trip.title,false))),
     el("section",{class:"day-editor"},
       Array.from({length:editor.days},(_,i) => editDay(i+1)),
       button(s.addDay,() => { editor.days++; mark(); renderEditor(); },"secondary",{disabled:editor.days >= 60})),
     el("div",{class:"savebar"},el("span",{id:"editor-status",role:"status","aria-live":"polite"},editor.dirty ? s.unsaved : ""),
       el("button",{class:"primary",type:"submit",disabled:editor.conflict},s.save)));
 }
-function photoField(label,current,change,allowPath = true) {
+function photoField(label,current,change,placeName,allowPath = true) {
   const preview = el("div",{class:"photo-preview"});
-  const path = input(current,value => setPhoto(value));
+  const path = input(current,value => {
+    const source=ownPhotoPath(value);
+    path.setCustomValidity(!source && value.trim() ? s.photoOwnStorage : "");
+    if (source || !value.trim()) setPhoto(source);
+  },{oninvalid:() => { const details=path.closest("details"); if (details) details.open=true; }});
   const file = el("input",{type:"file",accept:"image/*",hidden:allowPath,onchange:async event => {
     if (!event.target.files.length) return;
     pendingUploads++;
-    file.disabled = true;
+    file.disabled = free.disabled = true;
     if (uploadButton) {
       uploadButton.disabled = true;
       paste.setDisabled(true);
@@ -292,7 +311,7 @@ function photoField(label,current,change,allowPath = true) {
     catch { status.textContent = s.photoFailed; }
     finally {
       pendingUploads--;
-      file.disabled=false;
+      file.disabled=free.disabled=false;
       file.value="";
       if (uploadButton) {
         uploadButton.disabled = false;
@@ -311,24 +330,33 @@ function photoField(label,current,change,allowPath = true) {
   };
   function setPhoto(value) {
     path.value = value ?? "";
+    path.setCustomValidity("");
     change(value || null);
     show(value);
   }
   const remove = button(s.removePhoto,() => setPhoto(null),"secondary");
   const uploadButton = allowPath && button(s.upload,() => file.click(),"secondary");
-  const paste = allowPath && photoLink(api.uploadPhoto,saved => {
+  const onPhotoSaved = saved => {
     setPhoto(saved);
     status.textContent=s.saved;
-  },pending => {
-    pendingUploads += pending ? 1 : -1;
-    file.disabled=path.disabled=uploadButton.disabled=remove.disabled=pending;
+  };
+  const setPending = pending => {
+    photoPending(pending);
+    file.disabled=path.disabled=free.disabled=remove.disabled=pending;
+    if (uploadButton) uploadButton.disabled=pending;
     if (pending) status.textContent=s.photoWorking;
     else if (status.textContent===s.photoWorking) status.textContent="";
-  });
+  };
+  const paste = allowPath && photoLink(api.uploadPhoto,onPhotoSaved,setPending);
+  const free = button(s.freePhoto,() => openFreePhoto(placeName(),api.uploadPhoto,onPhotoSaved,pending => {
+    setPending(pending);
+    if (paste) paste.setDisabled(pending);
+  }),"secondary");
   show(current);
   return el("div",{class:"photo-field full"},el("strong",{},label),preview,
     allowPath && field(s.photoPath,path),allowPath && el("small",{class:"muted"},s.photoHelp),
-    allowPath ? el("div",{class:"photo-actions"},uploadButton,paste.toggle,file) : field(s.upload,file),
+    allowPath ? el("div",{class:"photo-actions"},uploadButton,paste.toggle,free,file) :
+      el("div",{class:"actions"},field(s.upload,file),free),
     allowPath && paste.box,el("div",{class:"actions"},remove,status));
 }
 function editDay(day) {
@@ -376,7 +404,7 @@ function editStop(stop,stops,index) {
     photoField(s.photo,stop.image_url,value => {
       update("image_url",value);
       summary.querySelector(".no-photo").hidden=Boolean(imageURL(value));
-    }),
+    },() => stop.title),
     stop.note && field(s.customerNote,el("textarea",{readonly:true,rows:2},stop.note),"full"),
     el("div",{class:"actions full"},
       button(s.remove,() => {
@@ -417,7 +445,7 @@ function choosePlace(day) {
   function insert(place) {
     if (editor.stops.length >= 80) { notify(s.limit); return; }
     const stop = {day,title:place?.name ?? "",category:place?.category ?? "town",description:place?.description ?? "",
-      time_label:"",image_url:place?.image_url ?? null,lat:place?.lat ?? null,lng:place?.lng ?? null,note:"",added_by:"admin"};
+      time_label:"",image_url:ownPhotoPath(place?.image_url) || null,lat:place?.lat ?? null,lng:place?.lng ?? null,note:"",added_by:"admin"};
     editor.stops.push(stop);
     if (!place) editor.open.add(stop);
     mark();
@@ -548,13 +576,25 @@ async function onActivity(item) {
   drawTrips();
 }
 function renderPlaces() {
-  shell([el("div",{class:"page-heading"},el("h1",{},s.places),button(s.addReusable,() => placeForm(),"primary add-reusable")),
+  const nextStarter = starterPhotoCard({getPlaces:() => places,upload:api.uploadPhoto,setPending:photoPending,
+    async save(place,url) {
+      let updated;
+      try { updated = await api.setPlacePhoto(place,url); }
+      catch { throw new Error(s.viewError); }
+      if (!updated) throw new Error(s.photoPlaceChanged);
+      places = places.map(item => item.id === updated.id ? updated : item);
+      drawPlaces();
+    }});
+  shell([el("div",{class:"page-heading"},el("h1",{},s.places),
+    button(s.addReusable,() => placeForm(),"primary add-reusable"),
+    button(s.starterPhotos,() => nextStarter.card.scrollIntoView({block:"start"}),"secondary")),
     el("div",{class:"filters"},field(s.findPlace,input(placeQuery,value => {placeQuery=value;drawPlaces();},{type:"search"})),
       el("label",{class:"missing-filter"},el("input",{type:"checkbox",checked:withoutPhoto,onchange:event=>{
         withoutPhoto=event.target.checked;
         drawPlaces();
       }}),s.withoutPhoto)),
-    el("div",{id:"place-results"})]);
+    el("div",{id:"place-results"}),nextStarter.card]);
+  starterView = nextStarter;
   drawPlaces();
 }
 function drawPlaces() {
@@ -608,23 +648,29 @@ function placeForm(current, onSaved) {
     options.forEach((option,i) => option.setAttribute("aria-pressed",String(categoryOptions[i][0]===key)));
   },"secondary",{"aria-pressed":String(selectedCategory===key)}));
   const save=el("button",{type:"submit",class:"primary"},s.save);
-  const paste=photoLink(api.uploadPhoto,saved => {
+  const onPhotoSaved = saved => {
     uploaded=saved;
     pendingFile=null;
     drawPhoto(saved);
     photoStatus.textContent=s.saved;
-  },pending => {
+  };
+  const setPending = pending => {
     linkPending=pending;
-    pendingUploads += pending ? 1 : -1;
-    file.disabled=photoButton.disabled=remove.disabled=save.disabled=pending;
+    photoPending(pending);
+    file.disabled=photoButton.disabled=free.disabled=remove.disabled=save.disabled=pending;
     modal.querySelector(".sheet-head button").disabled=pending;
     if (pending) photoStatus.textContent=s.photoWorking;
     else if (photoStatus.textContent===s.photoWorking) photoStatus.textContent="";
-  });
+  };
+  const paste=photoLink(api.uploadPhoto,onPhotoSaved,setPending);
+  const free=button(s.freePhoto,() => openFreePhoto(name.value,api.uploadPhoto,onPhotoSaved,pending => {
+    setPending(pending);
+    paste.setDisabled(pending);
+  }),"secondary");
   const form=el("form",{class:"place-form",onsubmit:submit},
     field(s.simpleName,name),
     el("div",{class:"stack"},el("strong",{},s.photo),preview,
-      el("div",{class:"photo-actions"},photoButton,paste.toggle,file),
+      el("div",{class:"photo-actions"},photoButton,paste.toggle,free,file),
       paste.box,el("div",{class:"actions"},remove,photoStatus)),
     el("div",{class:"stack"},field(s.where,locationInput),locationNote,geo),
     el("div",{class:"stack"},el("strong",{},s.placeType),el("div",{class:"place-types",role:"group","aria-label":s.placeType},options)),
@@ -664,7 +710,7 @@ function placeForm(current, onSaved) {
   }
   async function submit(event) {
     event.preventDefault();
-    if (busy || saving || linkPending) return;
+    if (busy || saving || linkPending || pendingUploads) return;
     if (!name.value.trim()) { name.setCustomValidity(s.nameRequired); name.reportValidity(); return; }
     const location=checkCoordinates();
     const details={...value,name:name.value.trim(),category:selectedCategory,description:description.value.trim(),
