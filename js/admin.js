@@ -1,0 +1,589 @@
+import * as api from "./api.js";
+import { s, CATEGORIES, VEHICLES } from "./strings.js";
+import { el, button, link, brand, message, setup, whatsapp, tripURL, sorted, dayCount, dateLabel, imageURL,
+  photo, notify, sheet, confirmAction, field, select, category } from "./utils.js";
+
+const app = document.getElementById("app");
+const reads = JSON.parse(localStorage.getItem("gr-tour-reads") || "{}");
+const categoryOptions = CATEGORIES.map(value => [value,category(value)]);
+const tripFields = ["id","title","customer_name","customer_phone","start_date","travelers","vehicle",
+  "welcome_note","cover_image","allow_customer_edit","is_active"];
+const stopFields = ["id","day","title","category","description","time_label","image_url","lat","lng","note","added_by"];
+const pick = (object,keys) => Object.fromEntries(keys.filter(key => object[key] !== undefined).map(key => [key,object[key]]));
+const edited = trip => Boolean(trip.last_customer_edit_at && +new Date(trip.last_customer_edit_at) > (reads[trip.id] ?? 0));
+const time = value => value ? new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeStyle:"short"}).format(new Date(value)) : s.never;
+const input = (value,change,attrs = {}) => el("input",{value,oninput:event => change(event.target.value),...attrs});
+const textarea = (value,change) => el("textarea",{rows:3,oninput:event => change(event.target.value)},value ?? "");
+const defaultTrip = () => ({title:"",customer_name:"",customer_phone:"",start_date:null,travelers:1,
+  vehicle:VEHICLES[0],welcome_note:"",cover_image:null,allow_customer_edit:false,is_active:true});
+let verified = false, trips = [], places = [], editor, route = "", routeEpoch = 0, unsubscribe;
+let tripFilter = "all", tripQuery = "", placeQuery = "", pendingUploads = 0, busy = false;
+const switchesInFlight = new Set();
+
+async function boot() {
+  if (!api.configured) { app.replaceChildren(setup()); return; }
+  login();
+  try {
+    if (await api.session()) await authenticate();
+  } catch { login(s.loadFailed); }
+}
+function login(errorText = "") {
+  app.replaceChildren(el("main",{class:"login"},el("div",{class:"login-brand"},brand()),
+    el("form",{class:"login-form",onsubmit:async event => {
+      event.preventDefault();
+      submit.disabled = true;
+      alert.textContent = "";
+      try {
+        await api.signIn(email.value.trim(),password.value);
+        password.value = "";
+        await authenticate();
+      } catch { alert.textContent = s.invalidLogin; }
+      finally { submit.disabled = false; }
+    }},el("h1",{},s.signIn),el("p",{class:"muted"},s.admin),
+    field(s.email,el("input",{id:"email",type:"email",required:true,autocomplete:"username"})),
+    field(s.password,el("input",{id:"password",type:"password",required:true,autocomplete:"current-password"})),
+    el("p",{class:"error",id:"login-error",role:"status"},errorText),
+    el("button",{id:"sign-in",class:"primary"},s.signIn))));
+  const [email,password,alert,submit] = ["email","password","login-error","sign-in"].map(id => document.getElementById(id));
+}
+async function authenticate() {
+  if (!await api.isAdmin()) {
+    await api.signOut();
+    login(s.denied);
+    return;
+  }
+  verified = true;
+  await navigate(location.hash.slice(1) || "trips",true);
+  unsubscribe ??= await api.subscribe(onActivity,onTrip);
+}
+function leaveWarning(event) {
+  if (dirty() || pendingUploads) event.preventDefault();
+}
+function dirty() { return Boolean(editor?.dirty); }
+async function mayLeave() {
+  if (busy || pendingUploads) return false;
+  return !dirty() || await confirmAction(s.leave,s.discard);
+}
+async function navigate(next,forced = false) {
+  if (!verified) return;
+  if (next === route && !forced) return;
+  if (!forced && !await mayLeave()) {
+    history.replaceState(null,"","#"+route);
+    return;
+  }
+  const epoch = ++routeEpoch;
+  const [tab,id] = next.split("/");
+  route = next;
+  history.replaceState(null,"","#"+route);
+  editor = null;
+  shell(el("p",{role:"status"},s.loading));
+  try {
+    if (tab === "places") { places = await api.listPlaces(); if (epoch === routeEpoch) renderPlaces(); }
+    else if (tab === "account") renderAccount();
+    else {
+      trips = await api.listTrips();
+      if (epoch !== routeEpoch) return;
+      if (tab === "trip" && id) {
+        const trip = trips.find(item => item.id === id);
+        if (trip) {
+          const [stops,activity,reusable] = await Promise.all([api.listStops(id),api.listActivity(id),api.listPlaces()]);
+          if (epoch !== routeEpoch) return;
+          places = reusable;
+          recordRead(id,true);
+          editor = makeEditor(trip,stops,activity);
+          renderEditor();
+        } else await navigate("trips",true);
+      } else renderTrips();
+    }
+  } catch {
+    if (epoch === routeEpoch) shell(message(s.loadFailed,"",button(s.retry,() => navigate(next,true),"primary")));
+  }
+}
+window.addEventListener("beforeunload",leaveWarning);
+window.addEventListener("hashchange",() => navigate(location.hash.slice(1) || "trips"));
+
+function shell(content) {
+  const [tab] = route.split("/");
+  const tabs = [["trips",s.trips],["places",s.places],["account",s.account]];
+  const nav = el("nav",{class:"admin-nav","aria-label":s.admin},tabs.map(([key,name]) => button(name,
+    () => navigate(key),"nav-link",{"aria-current":key === tab || (tab === "trip" && key === "trips") ? "page" : null})));
+  app.replaceChildren(el("div",{class:"admin-shell"},
+    el("header",{class:"admin-header"},brand(),el("span",{},s.admin)),
+    nav,el("main",{class:"admin-main"},content)));
+}
+function renderTrips() {
+  const panel = el("div",{id:"trip-results"});
+  const metrics = el("dl",{id:"metrics",class:"metrics"});
+  const filters = [["all",s.all],["active",s.active],["edit",s.allow],["changed",s.changed]];
+  shell([el("div",{class:"page-heading"},el("h1",{},s.trips),button(s.newTrip,newTrip,"primary")),
+    metrics,el("div",{class:"filters"},field(s.searchTrips,input(tripQuery,value => {tripQuery=value;drawTrips();},{type:"search"})),
+      field(s.filterTrips,select(tripFilter,filters,{onchange:event => {tripFilter=event.target.value;drawTrips();}}))),
+    panel]);
+  drawTrips();
+}
+function drawTrips() {
+  const target = document.getElementById("trip-results");
+  if (!target) return;
+  document.getElementById("metrics").replaceChildren(...[[s.countTrips,trips.length],
+    [s.active,trips.filter(trip => trip.is_active).length],
+    [s.allow,trips.filter(trip => trip.allow_customer_edit).length]].map(([label,count]) =>
+      el("div",{},el("dt",{},label),el("dd",{},String(count)))));
+  const needle = tripQuery.trim().toLowerCase();
+  const activeFilter = {all:() => true,active:trip => trip.is_active,edit:trip => trip.allow_customer_edit,changed:edited};
+  const rows = trips.filter(trip => activeFilter[tripFilter](trip) &&
+    [trip.title,trip.customer_name,trip.customer_phone].some(value => String(value ?? "").toLowerCase().includes(needle)));
+  target.replaceChildren(...(rows.length ? rows.map(tripRow) : [el("p",{class:"empty"},trips.length ? s.noTrips : s.emptyTrips)]));
+}
+function tripRow(trip) {
+  return el("article",{class:"trip-row"},
+    el("div",{class:"trip-summary"},button(trip.customer_name || trip.title,() => navigate("trip/"+trip.id),"row-title"),
+      trip.customer_name && el("p",{},trip.title),
+      el("p",{class:"row-meta muted"},[dateLabel(trip.start_date) || s.pending,`${s.views} ${trip.views ?? 0}`,
+        `${s.lastOpened} ${time(trip.last_viewed_at)}`].join(" · ")),
+      edited(trip) && el("span",{class:"badge"},s.changed)),
+    el("div",{class:"row-tools"},switches(trip),
+      el("div",{class:"actions"},
+        trip.token && link(s.open,tripURL(trip.token,true),"button secondary",true),
+        trip.token && button(s.copy,() => copyLink(trip),"secondary"),
+        trip.token && shareLink(trip),
+        button(s.duplicate,() => duplicate(trip),"secondary"),
+        button(s.delete,() => removeTrip(trip),"secondary destructive"))));
+}
+function switches(trip,change = null) {
+  return el("div",{class:"switches"},[["allow_customer_edit",s.allow],["is_active",s.active]].map(([key,label]) => {
+    const control = el("input",{type:"checkbox",role:"switch",checked:trip[key],
+      disabled:switchesInFlight.has(trip.id+key),onchange:async event => {
+        const value = event.target.checked;
+        if (change) { change(key,value); return; }
+        const marker = trip.id+key;
+        switchesInFlight.add(marker);
+        control.disabled = true;
+        try {
+          const row = await api.updateTrip(trip.id,{[key]:value});
+          updateRow(row);
+          if (editor?.trip.id === row.id) {
+            editor.trip[key] = row[key];
+          }
+          notify(s.saved);
+        } catch { control.checked = trip[key]; notify(s.viewError); }
+        finally { switchesInFlight.delete(marker); control.disabled = false; drawTrips(); }
+      }});
+    return el("label",{class:"switch"},control,el("span",{},label));
+  }));
+}
+function shareLink(trip) {
+  const digits = String(trip.customer_phone ?? "").replace(/\D/g,"");
+  const phone = digits.length === 10 ? "91"+digits : digits;
+  return link(s.share,whatsapp(s.shareText(trip.customer_name,trip.title,tripURL(trip.token)),phone),"button secondary",true);
+}
+async function copyLink(trip) {
+  const value = tripURL(trip.token);
+  try { await navigator.clipboard.writeText(value); notify(s.copied); }
+  catch {
+    const fieldNode = el("input",{value,readonly:true});
+    sheet(s.copyFailed,field(s.tripLink,fieldNode));
+    fieldNode.select();
+  }
+}
+async function duplicate(trip) {
+  try {
+    const stops = await api.listStops(trip.id);
+    const row = pick(trip,tripFields);
+    delete row.id;
+    row.title = s.copyTitle(row.title);
+    row.allow_customer_edit = false;
+    row.is_active = true;
+    const result = await api.saveTrip(row,sorted(stops).map(stop => pick(stop,stopFields.filter(key => key !== "id"))));
+    await navigate("trip/"+result.trip.id,true);
+    notify(s.saved);
+  } catch { notify(s.viewError); }
+}
+async function removeTrip(trip) {
+  if (!await confirmAction(s.confirmTripDelete,s.delete)) return;
+  try { await api.deleteTrip(trip.id); trips = trips.filter(row => row.id !== trip.id); drawTrips(); }
+  catch { notify(s.viewError); }
+}
+async function newTrip() {
+  try {
+    const [templates,reusable] = await Promise.all([api.listTemplates(),api.listPlaces()]);
+    if (route !== "trips") return;
+    places = reusable;
+    const modal = sheet(s.chooseTemplate,el("div",{class:"stack"},
+      ...templates.map(template => button(el("span",{},template.name,
+        template.summary && el("small",{},template.summary)),() => begin(template),"secondary template")),
+      button(s.blank,() => begin(),"primary")));
+    function begin(template) {
+      modal.close();
+      const trip = defaultTrip();
+      if (template) trip.title = template.name;
+      editor = makeEditor(trip,(template?.stops ?? []).map(({id,...stop}) => stop),[],template?.days);
+      editor.dirty = Boolean(template);
+      route = "trip/new";
+      history.replaceState(null,"","#"+route);
+      renderEditor();
+    }
+  } catch { notify(s.loadFailed); }
+}
+function makeEditor(trip,stops,activity,days) {
+  return {trip:{...trip},stops:sorted(stops).map(stop => ({...stop})),
+    days:Math.max(dayCount(stops),Number(days) || 1),activity,mode:"details",open:new Set(),dirty:false,conflict:false};
+}
+function mark() {
+  editor.dirty = true;
+  const status = document.getElementById("editor-status");
+  if (status) status.textContent = s.unsaved;
+}
+function renderEditor() {
+  const back = window.scrollY;
+  const {trip,mode} = editor;
+  const header = el("div",{class:"page-heading"},el("h1",{},trip.title || s.newTrip),
+    trip.token && link(s.preview,tripURL(trip.token,true),"button secondary",true));
+  const links = trip.token && el("section",{class:"link-panel"},
+    field(s.tripLink,el("input",{readonly:true,value:tripURL(trip.token),onfocus:event => event.target.select()})),
+    el("div",{class:"actions"},button(s.copy,() => copyLink(trip),"secondary"),shareLink(trip)),
+    switches(trip));
+  const tabs = trip.id && el("div",{class:"actions editor-tabs"},
+    ...["details","activity"].map(key => button(s[key],async () => {
+      editor.mode=key;
+      if (key === "activity") await loadActivity(editor);
+      if (editor) renderEditor();
+    },mode === key ? "primary" : "secondary",{"aria-pressed":String(mode === key)})));
+  shell([header,links,tabs,mode === "activity" ? activityList() : editorForm()]);
+  window.scrollTo({top:back,behavior:"instant"});
+}
+function editorForm() {
+  const trip = editor.trip;
+  const update = (key,value) => { trip[key]=value; mark(); };
+  const textField = (label,key,attrs) => field(label,input(trip[key],value => update(key,value),attrs));
+  const date = field(s.start,input(trip.start_date,value => update("start_date",value || null),{type:"date"}));
+  const travelers = field(s.people,input(trip.travelers,value => update("travelers",value ? Number(value) : null),
+    {type:"number",min:1,max:999,required:true}));
+  const options = [...new Set([...VEHICLES,trip.vehicle].filter(Boolean))];
+  const vehicle = field(s.vehicle,select(trip.vehicle,options.map(value => [value,value]),{onchange:event => update("vehicle",event.target.value)}));
+  return el("form",{class:"editor-form",onsubmit:saveEditor},
+    editor.conflict && el("p",{class:"error"},s.planConflict),
+    el("section",{class:"form-panel"},el("h2",{},s.details),
+      !trip.id && switches(trip,(key,value) => update(key,value)),
+      el("div",{class:"form-grid"},textField(s.title,"title",{required:true,maxlength:150}),
+        textField(s.name,"customer_name",{maxlength:120}),textField(s.phone,"customer_phone",{type:"tel"}),date,travelers,vehicle,
+        field(s.welcome,textarea(trip.welcome_note,value => update("welcome_note",value)),"full"),
+        photoField(s.cover,trip.cover_image,value => update("cover_image",value),false))),
+    el("section",{class:"day-editor"},
+      Array.from({length:editor.days},(_,i) => editDay(i+1)),
+      button(s.addDay,() => { editor.days++; mark(); renderEditor(); },"secondary",{disabled:editor.days >= 60})),
+    el("div",{class:"savebar"},el("span",{id:"editor-status",role:"status","aria-live":"polite"},editor.dirty ? s.unsaved : ""),
+      el("button",{class:"primary",type:"submit",disabled:editor.conflict},s.save)));
+}
+function photoField(label,current,change,allowPath = true) {
+  const preview = el("div",{class:"photo-preview"});
+  const path = input(current,value => setPhoto(value));
+  const file = el("input",{type:"file",accept:"image/*",onchange:async event => {
+    if (!event.target.files.length) return;
+    pendingUploads++;
+    file.disabled = true;
+    status.textContent = s.photoWorking;
+    try { setPhoto(await api.uploadPhoto(event.target.files[0])); status.textContent = s.saved; }
+    catch { status.textContent = s.photoFailed; }
+    finally { pendingUploads--; file.disabled=false; file.value=""; }
+  }});
+  const status = el("span",{role:"status","aria-live":"polite",class:"muted"});
+  const show = value => {
+    preview.replaceChildren();
+    if (imageURL(value)) {
+      const pic = photo(value,label,320,180);
+      pic.addEventListener("error",() => pic.remove(),{once:true});
+      preview.append(pic);
+    }
+  };
+  function setPhoto(value) {
+    path.value = value ?? "";
+    change(value || null);
+    show(value);
+  }
+  show(current);
+  return el("div",{class:"photo-field full"},el("strong",{},label),preview,
+    allowPath && field(s.photoPath,path),allowPath && el("small",{class:"muted"},s.photoHelp),
+    field(s.upload,file),el("div",{class:"actions"},button(s.removePhoto,() => setPhoto(null),"secondary"),status));
+}
+function editDay(day) {
+  const stops = editor.stops.filter(stop => Number(stop.day) === day);
+  return el("section",{class:"form-panel editor-day"},
+    el("div",{class:"page-heading"},el("h2",{},s.day(day)),editor.days > 1 &&
+      button(s.removeDay,async () => {
+        if (stops.length && !await confirmAction(s.confirmRemoveDay,s.removeDay)) return;
+        editor.stops = editor.stops.filter(stop => Number(stop.day) !== day);
+        editor.stops.forEach(stop => { if (stop.day > day) stop.day--; });
+        editor.days--;
+        mark();
+        renderEditor();
+      },"secondary destructive")),
+    stops.length ? stops.map((stop,i) => editStop(stop,stops,i)) : el("p",{class:"muted"},s.free),
+    button(s.addPlace,() => choosePlace(day),"secondary"));
+}
+function editStop(stop,stops,index) {
+  const update = (key,value) => { stop[key]=value; mark(); };
+  const details = el("details",{class:"editor-stop",open:editor.open.has(stop)});
+  const summary = el("summary",{},
+    el("span",{class:"time"},stop.time_label || "—"),
+    el("strong",{},stop.title || s.customStop),el("span",{class:"muted"},category(stop.category)));
+  details.append(summary);
+  details.addEventListener("toggle",() => details.open ? editor?.open.add(stop) : editor?.open.delete(stop));
+  const reorder = neighbor => {
+    const a = editor.stops.indexOf(stop), b = editor.stops.indexOf(neighbor);
+    [editor.stops[a],editor.stops[b]] = [editor.stops[b],editor.stops[a]];
+    mark(); renderEditor();
+  };
+  details.append(el("div",{class:"form-grid stop-form"},
+    field(s.stopTitle,input(stop.title,value => {update("title",value);summary.children[1].textContent=value || s.customStop;},{required:true,maxlength:120,oninvalid:() => {details.open=true;}})),
+    field(s.time,input(stop.time_label,value => {update("time_label",value);summary.children[0].textContent=value || "—";},{maxlength:60})),
+    field(s.category,select(stop.category,categoryOptions,{onchange:event => {
+      update("category",event.target.value); summary.children[2].textContent=category(stop.category);
+    }})),
+    field(s.description,textarea(stop.description,value => update("description",value)),"full"),
+    coordinate(s.latitude,"lat",stop,update,90),coordinate(s.longitude,"lng",stop,update,180),
+    photoField(s.photo,stop.image_url,value => update("image_url",value)),
+    stop.note && field(s.customerNote,el("textarea",{readonly:true,rows:2},stop.note),"full"),
+    field(s.moveDay,select(String(stop.day),Array.from({length:editor.days},(_,i) => [String(i+1),s.day(i+1)]),
+      {onchange:event => {update("day",Number(event.target.value));renderEditor();}})),
+    el("div",{class:"actions full"},
+      button(s.up,() => reorder(stops[index-1]),"secondary",{disabled:index === 0}),
+      button(s.down,() => reorder(stops[index+1]),"secondary",{disabled:index === stops.length-1}),
+      button(s.remove,() => {
+        editor.stops = editor.stops.filter(item => item !== stop);
+        editor.open.delete(stop);
+        mark(); renderEditor();
+      },"secondary destructive"))));
+  return details;
+}
+function coordinate(label,key,row,update,max) {
+  return field(label,input(row[key],value => update(key,value === "" ? null : Number(value)),{type:"number",step:"any",min:-max,max}));
+}
+function choosePlace(day) {
+  if (editor.stops.length >= 80) { notify(s.limit); return; }
+  const query = input("",draw,{type:"search"});
+  const filter = select("",[["",s.all],...categoryOptions],{onchange:draw});
+  const outputs = el("div",{class:"picker-results"});
+  const modal = sheet(s.addPlace,el("div",{class:"picker"},field(s.findPlace,query),field(s.category,filter),
+    outputs,button(s.customStop,() => insert(),"primary")));
+  function draw() {
+    const needle = query.value.trim().toLowerCase();
+    const matches = places.filter(place => (!filter.value || place.category === filter.value) &&
+      [place.name,place.region].some(value => value?.toLowerCase().includes(needle)));
+    outputs.replaceChildren(...(matches.length ? matches.map(place => button(place.name,() => insert(place),"secondary")) :
+      [el("p",{},s.noPlaces)]));
+  }
+  function insert(place) {
+    const stop = {day,title:place?.name ?? "",category:place?.category ?? "town",description:place?.description ?? "",
+      time_label:"",image_url:place?.image_url ?? null,lat:place?.lat ?? null,lng:place?.lng ?? null,note:"",added_by:"admin"};
+    editor.stops.push(stop);
+    editor.open.add(stop);
+    mark();
+    modal.close();
+    renderEditor();
+  }
+  draw();
+  query.focus();
+}
+async function saveEditor(event) {
+  event.preventDefault();
+  if (busy || pendingUploads || editor.conflict) return;
+  const model = editor;
+  const form = event.currentTarget;
+  const submit = form.querySelector(".savebar button");
+  const ordered = [...model.stops].sort((a,b) => a.day-b.day);
+  busy = true;
+  submit.disabled = true;
+  const editingControls = [...form.querySelectorAll("input,select,textarea,button")].filter(node => !node.disabled);
+  editingControls.forEach(node => { node.disabled=true; });
+  document.getElementById("editor-status").textContent = s.saving;
+  try {
+    const values = pick(model.trip,tripFields);
+    if (model.trip.id) {
+      delete values.is_active;
+      delete values.allow_customer_edit;
+    }
+    const response = await api.saveTrip(values,ordered.map(stop => pick(stop,stopFields)));
+    updateRow(response.trip);
+    editor = makeEditor(response.trip,response.stops,model.activity,model.days);
+    route = "trip/"+response.trip.id;
+    history.replaceState(null,"","#"+route);
+    renderEditor();
+    notify(s.saved);
+  } catch { document.getElementById("editor-status").textContent = s.saveError; notify(s.viewError); }
+  finally {
+    busy=false;
+    submit.disabled=false;
+    editingControls.forEach(node => { node.disabled=false; });
+  }
+}
+function activityList() {
+  const panel = editor;
+  return el("section",{class:"form-panel"},el("h2",{},s.activity),
+    panel.activity.length ? panel.activity.map(item => el("article",{class:"activity-row"},
+      el("p",{},item.summary || s.customerActivity),el("p",{class:"muted"},time(item.created_at)),
+      item.actor === "customer" && item.before && button(s.restore,() => restore(item),"secondary"))) : el("p",{class:"muted"},s.emptyActivity));
+}
+async function loadActivity(model) {
+  if (!model.trip.id) return;
+  try {
+    model.activity = await api.listActivity(model.trip.id);
+    if (model.activity.length) recordRead(model.trip.id);
+  } catch { notify(s.loadFailed); }
+}
+async function restore(item) {
+  if (dirty()) { notify(s.saveBeforeRestore); return; }
+  if (busy || !await confirmAction(s.restoreConfirm,s.restore)) return;
+  busy = true;
+  const model = editor;
+  try {
+    const stops = await api.restoreStops(item.id);
+    if (model !== editor) return;
+    model.stops = sorted(stops);
+    model.days = dayCount(stops);
+    model.conflict = false;
+    await loadActivity(model);
+    model.mode = "details";
+    renderEditor();
+    notify(s.saved);
+  } catch { notify(s.viewError); }
+  finally { busy=false; }
+}
+function updateRow(row) {
+  if (!row?.id) return;
+  const index = trips.findIndex(trip => trip.id === row.id);
+  if (index === -1) trips.unshift(row);
+  else trips[index] = {...trips[index],...row};
+}
+function recordRead(id,opened = false) {
+  const row = trips.find(trip => trip.id === id);
+  const stamp = opened ? Date.now() : +new Date(row?.last_customer_edit_at ?? 0);
+  reads[id] = Math.max(stamp,reads[id] ?? 0);
+  localStorage.setItem("gr-tour-reads",JSON.stringify(reads));
+}
+function onTrip(row) {
+  updateRow(row);
+  if (editor?.trip.id === row.id) {
+    Object.assign(editor.trip,{allow_customer_edit:row.allow_customer_edit,is_active:row.is_active});
+    document.querySelector(".link-panel .switches")?.replaceWith(switches(editor.trip));
+  }
+  drawTrips();
+}
+async function onActivity(item) {
+  if (!verified || item.actor !== "customer") return;
+  const row = trips.find(trip => trip.id === item.trip_id);
+  if (row) {
+    updateRow({...row,last_customer_edit_at:item.created_at});
+    notify(s.customerChanged(row.customer_name || s.customer,row.title),
+      button(s.view,() => {
+        if (editor?.trip.id === row.id && !dirty()) {
+          editor.mode = "activity";
+          renderEditor();
+        } else navigate("trip/"+row.id);
+      }));
+  }
+  if (editor?.trip.id === item.trip_id) {
+    const model = editor;
+    await loadActivity(model);
+    if (model !== editor) return;
+    if (model.dirty || busy) {
+      model.conflict = true;
+      const submit = document.querySelector(".savebar button");
+      if (submit) submit.disabled = true;
+      notify(s.planConflict);
+      return;
+    }
+    try {
+      const updated = await api.listStops(item.trip_id);
+      if (model !== editor || model.dirty) return;
+      model.stops = sorted(updated);
+      model.days = dayCount(updated);
+      model.open.clear();
+      renderEditor();
+    } catch { notify(s.loadFailed); }
+  }
+  drawTrips();
+}
+function renderPlaces() {
+  shell([el("div",{class:"page-heading"},el("h1",{},s.places),button(s.addReusable,() => placeForm(),"primary")),
+    field(s.findPlace,input(placeQuery,value => {placeQuery=value;drawPlaces();},{type:"search"})),
+    el("div",{id:"place-results"})]);
+  drawPlaces();
+}
+function drawPlaces() {
+  const target = document.getElementById("place-results");
+  if (!target) return;
+  const needle = placeQuery.trim().toLowerCase();
+  const rows = places.filter(place => [place.name,place.region,category(place.category)].some(value => value?.toLowerCase().includes(needle)));
+  target.replaceChildren(...(rows.length ? rows.map(place => el("article",{class:"place-row"},
+    el("div",{},el("h3",{},place.name),el("p",{class:"muted"},[category(place.category),place.region].filter(Boolean).join(" · "))),
+    el("div",{class:"actions"},button(s.editPlace,() => placeForm(place),"secondary"),
+      button(s.delete,async () => {
+        if (!await confirmAction(s.deletePlace,s.delete)) return;
+        try { await api.deletePlace(place.id); places = await api.listPlaces(); drawPlaces(); }
+        catch { notify(s.viewError); }
+      },"secondary destructive")))) : [el("p",{class:"empty"},s.noPlaces)]));
+}
+function placeForm(current) {
+  const value = {...(current ?? {name:"",category:"town",region:"",description:"",lat:null,lng:null,image_url:null,sort:0})};
+  let modal;
+  const update = (key,next) => { value[key]=next; };
+  const form = el("form",{class:"form-grid",onsubmit:async event => {
+    event.preventDefault();
+    if (pendingUploads || busy) return;
+    const save = form.querySelector("button[type=submit]");
+    save.disabled = true;
+    busy = true;
+    try {
+      await api.savePlace(value);
+      places = await api.listPlaces();
+      modal.close();
+      drawPlaces();
+      notify(s.saved);
+    } catch { notify(s.viewError); }
+    finally { busy=false; save.disabled=false; }
+  }},
+    field(s.placeName,input(value.name,change => update("name",change),{required:true,maxlength:120})),
+    field(s.category,select(value.category,categoryOptions,{onchange:event => update("category",event.target.value)})),
+    field(s.region,input(value.region,change => update("region",change))),
+    field(s.sort,input(value.sort,change => update("sort",Number(change)),{type:"number",step:1})),
+    field(s.description,textarea(value.description,change => update("description",change)),"full"),
+    coordinate(s.latitude,"lat",value,update,90),coordinate(s.longitude,"lng",value,update,180),
+    photoField(s.photo,value.image_url,change => update("image_url",change)),
+    el("button",{class:"primary",type:"submit"},s.save));
+  modal = sheet(current ? s.editPlace : s.addReusable,form);
+}
+function renderAccount() {
+  const password = el("input",{type:"password",autocomplete:"new-password",minlength:6,required:true});
+  const form = el("form",{class:"form-panel stack",onsubmit:async event => {
+    event.preventDefault();
+    try { await api.changePassword(password.value); password.value=""; notify(s.passwordChanged); }
+    catch { notify(s.viewError); }
+  }},el("h2",{},s.changePassword),field(s.newPassword,password),el("button",{class:"primary"},s.changePassword));
+  shell([el("h1",{},s.account),form,el("div",{class:"actions account-actions"},
+    button(s.backup,backup,"secondary"),button(s.signOut,async () => {
+      try {
+        await api.signOut();
+        verified=false;
+        unsubscribe?.();
+        unsubscribe=null;
+        editor=null;
+        trips=[];
+        places=[];
+        route="";
+        login();
+      } catch { notify(s.viewError); }
+    },"secondary"))]);
+}
+async function backup() {
+  try {
+    const [allTrips,stops,reusable] = await Promise.all([api.listTrips(),api.listStops(),api.listPlaces()]);
+    const data = {version:1,exported_at:new Date().toISOString(),trips:allTrips.map(trip =>
+      ({...trip,stops:stops.filter(stop => stop.trip_id === trip.id)})),places:reusable};
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+    const a = el("a",{href:url,download:`gr-tours-backup-${new Date().toISOString().slice(0,10)}.json`});
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url),3000);
+    notify(s.backupReady);
+  } catch { notify(s.viewError); }
+}
+boot();
