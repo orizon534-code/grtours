@@ -1,4 +1,5 @@
 import * as api from "./api.js";
+import { readCoordinates } from "./place-helpers.js";
 import { s, CATEGORIES, VEHICLES } from "./strings.js";
 import { el, button, link, brand, message, setup, whatsapp, tripURL, sorted, dayCount, dateLabel, imageURL,
   photo, notify, sheet, confirmAction, field, select, category } from "./utils.js";
@@ -333,6 +334,11 @@ function editStop(stop,stops,index) {
     [editor.stops[a],editor.stops[b]] = [editor.stops[b],editor.stops[a]];
     mark(); renderEditor();
   };
+  const controls = el("div",{class:"stop-quick-actions"},
+    button(s.up,() => reorder(stops[index-1]),"secondary",{disabled:index === 0}),
+    button(s.down,() => reorder(stops[index+1]),"secondary",{disabled:index === stops.length-1}),
+    field(s.moveDay,select(String(stop.day),Array.from({length:editor.days},(_,i) => [String(i+1),s.day(i+1)]),
+      {onchange:event => {update("day",Number(event.target.value));renderEditor();}})));
   details.append(el("div",{class:"form-grid stop-form"},
     field(s.stopTitle,input(stop.title,value => {update("title",value);summary.children[1].textContent=value || s.customStop;},{required:true,maxlength:120,oninvalid:() => {details.open=true;}})),
     field(s.time,input(stop.time_label,value => {update("time_label",value);summary.children[0].textContent=value || "—";},{maxlength:60})),
@@ -343,42 +349,50 @@ function editStop(stop,stops,index) {
     coordinate(s.latitude,"lat",stop,update,90),coordinate(s.longitude,"lng",stop,update,180),
     photoField(s.photo,stop.image_url,value => update("image_url",value)),
     stop.note && field(s.customerNote,el("textarea",{readonly:true,rows:2},stop.note),"full"),
-    field(s.moveDay,select(String(stop.day),Array.from({length:editor.days},(_,i) => [String(i+1),s.day(i+1)]),
-      {onchange:event => {update("day",Number(event.target.value));renderEditor();}})),
     el("div",{class:"actions full"},
-      button(s.up,() => reorder(stops[index-1]),"secondary",{disabled:index === 0}),
-      button(s.down,() => reorder(stops[index+1]),"secondary",{disabled:index === stops.length-1}),
       button(s.remove,() => {
         editor.stops = editor.stops.filter(item => item !== stop);
         editor.open.delete(stop);
         mark(); renderEditor();
       },"secondary destructive"))));
-  return details;
+  return el("div",{class:"editable-stop"},details,controls);
 }
 function coordinate(label,key,row,update,max) {
   return field(label,input(row[key],value => update(key,value === "" ? null : Number(value)),{type:"number",step:"any",min:-max,max}));
 }
+function placeThumb(place) {
+  const thumb=el("span",{class:"place-thumb","aria-hidden":"true"});
+  if (imageURL(place.image_url)) {
+    const picture=photo(place.image_url,"",96,96);
+    picture.addEventListener("error",() => picture.remove(),{once:true});
+    thumb.append(picture);
+  }
+  return thumb;
+}
 function choosePlace(day) {
   if (editor.stops.length >= 80) { notify(s.limit); return; }
   const query = input("",draw,{type:"search"});
-  const filter = select("",[["",s.all],...categoryOptions],{onchange:draw});
+  const filter=select("",[["",s.all],...categoryOptions],{onchange:draw});
   const outputs = el("div",{class:"picker-results"});
-  const modal = sheet(s.addPlace,el("div",{class:"picker"},field(s.findPlace,query),field(s.category,filter),
-    outputs,button(s.customStop,() => insert(),"primary")));
+  const modal = sheet(s.addPlace,el("div",{class:"picker"},
+    el("div",{class:"picker-filter"},field(s.findPlace,query),field(s.placeType,filter)),outputs,el("div",{class:"actions"},
+      button(s.newPlace,() => { modal.close(); placeForm(null,insert); },"primary"),
+      button(s.customStop,() => insert(),"secondary"))));
   function draw() {
     const needle = query.value.trim().toLowerCase();
-    const matches = places.filter(place => (!filter.value || place.category === filter.value) &&
-      [place.name,place.region].some(value => value?.toLowerCase().includes(needle)));
-    outputs.replaceChildren(...(matches.length ? matches.map(place => button(place.name,() => insert(place),"secondary")) :
-      [el("p",{},s.noPlaces)]));
+    const matches = places.filter(place => (!filter.value || place.category===filter.value) &&
+      [place.name,place.region,category(place.category)].some(value => value?.toLowerCase().includes(needle)));
+    outputs.replaceChildren(...(matches.length ? matches.map(place => button([placeThumb(place),el("span",{},place.name)],
+      () => insert(place),"secondary place-choice")) : [el("p",{},s.noPlaces)]));
   }
   function insert(place) {
+    if (editor.stops.length >= 80) { notify(s.limit); return; }
     const stop = {day,title:place?.name ?? "",category:place?.category ?? "town",description:place?.description ?? "",
       time_label:"",image_url:place?.image_url ?? null,lat:place?.lat ?? null,lng:place?.lng ?? null,note:"",added_by:"admin"};
     editor.stops.push(stop);
-    editor.open.add(stop);
+    if (!place) editor.open.add(stop);
     mark();
-    modal.close();
+    if (modal.open) modal.close();
     renderEditor();
   }
   draw();
@@ -504,7 +518,7 @@ async function onActivity(item) {
   drawTrips();
 }
 function renderPlaces() {
-  shell([el("div",{class:"page-heading"},el("h1",{},s.places),button(s.addReusable,() => placeForm(),"primary")),
+  shell([el("div",{class:"page-heading"},el("h1",{},s.places),button(s.addReusable,() => placeForm(),"primary add-reusable")),
     field(s.findPlace,input(placeQuery,value => {placeQuery=value;drawPlaces();},{type:"search"})),
     el("div",{id:"place-results"})]);
   drawPlaces();
@@ -523,34 +537,116 @@ function drawPlaces() {
         catch { notify(s.viewError); }
       },"secondary destructive")))) : [el("p",{class:"empty"},s.noPlaces)]));
 }
-function placeForm(current) {
-  const value = {...(current ?? {name:"",category:"town",region:"",description:"",lat:null,lng:null,image_url:null,sort:0})};
-  let modal;
-  const update = (key,next) => { value[key]=next; };
-  const form = el("form",{class:"form-grid",onsubmit:async event => {
+function placeForm(current, onSaved) {
+  const value={...pick(current ?? {},["id","name","category","region","description","lat","lng","image_url","sort"])};
+  const name=el("input",{value:value.name,required:true,maxlength:120,autocomplete:"off"});
+  const locationInput=el("input",{value:value.lat != null && value.lng != null ? `${value.lat}, ${value.lng}` : "",
+    spellcheck:"false",placeholder:s.locationExample,oninput:checkCoordinates});
+  const description=el("input",{value:value.description,maxlength:150});
+  const locationNote=el("small",{class:"muted",role:"status","aria-live":"polite"});
+  const status=el("p",{class:"error",role:"status","aria-live":"polite"});
+  const preview=el("div",{class:"photo-preview"});
+  let selectedCategory=CATEGORIES.includes(value.category) ? value.category : "town";
+  let modal, objectURL, pendingFile, saving=false, uploaded=value.image_url ?? null;
+  const file=el("input",{type:"file",accept:"image/*",hidden:true,onchange:() => {
+    const next=file.files[0];
+    if (!next) return;
+    pendingFile=next;
+    if (objectURL) URL.revokeObjectURL(objectURL);
+    objectURL=URL.createObjectURL(next);
+    drawPhoto(objectURL);
+    status.textContent="";
+    file.value="";
+  }});
+  const photoButton=button(s.addPhoto,() => file.click(),"secondary");
+  const remove=button(s.removePhoto,() => {
+    pendingFile=null;
+    uploaded=null;
+    drawPhoto("");
+  },"secondary");
+  const geo=button(s.useLocation,locate,"secondary");
+  const options=categoryOptions.map(([key,label]) => button(label,() => {
+    selectedCategory=key;
+    options.forEach((option,i) => option.setAttribute("aria-pressed",String(categoryOptions[i][0]===key)));
+  },"secondary",{"aria-pressed":String(selectedCategory===key)}));
+  const save=el("button",{type:"submit",class:"primary"},s.save);
+  const form=el("form",{class:"place-form",onsubmit:submit},
+    field(s.simpleName,name),
+    el("div",{class:"stack"},el("strong",{},s.photo),preview,
+      el("div",{class:"actions"},photoButton,remove,file)),
+    el("div",{class:"stack"},field(s.where,locationInput),locationNote,geo),
+    el("div",{class:"stack"},el("strong",{},s.placeType),el("div",{class:"place-types",role:"group","aria-label":s.placeType},options)),
+    field(s.oneLine,description),status,save);
+  modal=sheet(current ? s.editPlace : s.newPlace,form);
+  modal.addEventListener("cancel",event => { if (saving) event.preventDefault(); });
+  modal.addEventListener("click",event => {
+    if (saving && event.target===modal) event.stopImmediatePropagation();
+  },true);
+  modal.addEventListener("close",() => { if (objectURL) URL.revokeObjectURL(objectURL); },{once:true});
+  drawPhoto(uploaded);
+
+  function drawPhoto(url) {
+    preview.replaceChildren();
+    remove.hidden=!url;
+    if (!url) return;
+    const img=url.startsWith("blob:") ? el("img",{src:url,alt:s.photo,width:320,height:180}) : photo(url,s.photo,320,180);
+    preview.append(img);
+  }
+  function checkCoordinates() {
+    const text=locationInput.value.trim();
+    const position=readCoordinates(text);
+    locationNote.textContent=position ? s.locationFound(position.lat,position.lng) : text ? s.longLink : "";
+    return position;
+  }
+  function locate() {
+    if (!navigator.geolocation) { locationNote.textContent=s.locationFailed; return; }
+    geo.disabled=true;
+    locationNote.textContent=s.locating;
+    const expected=locationInput.value;
+    navigator.geolocation.getCurrentPosition(({coords}) => {
+      geo.disabled=false;
+      if (locationInput.value!==expected) return;
+      locationInput.value=`${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)}`;
+      checkCoordinates();
+    },() => { geo.disabled=false; locationNote.textContent=s.locationFailed; },{timeout:10000,maximumAge:0});
+  }
+  async function submit(event) {
     event.preventDefault();
-    if (pendingUploads || busy) return;
-    const save = form.querySelector("button[type=submit]");
-    save.disabled = true;
-    busy = true;
+    if (busy || saving) return;
+    if (!name.value.trim()) { name.setCustomValidity(s.nameRequired); name.reportValidity(); return; }
+    const location=checkCoordinates();
+    const details={...value,name:name.value.trim(),category:selectedCategory,description:description.value.trim(),
+      lat:location?.lat ?? null,lng:location?.lng ?? null};
+    const controls=[...modal.querySelectorAll("input,button")].filter(control => !control.disabled);
+    controls.forEach(control => { control.disabled=true; });
+    saving=true;
+    busy=true;
+    status.textContent="";
     try {
-      await api.savePlace(value);
-      places = await api.listPlaces();
+      if (pendingFile) {
+        save.textContent=s.photoWorking;
+        try {
+          uploaded=await api.uploadPhoto(pendingFile,{width:900,height:1200,quality:.75,targetBytes:105000});
+          pendingFile=null;
+        } catch { status.textContent=s.photoFailed; return; }
+      }
+      save.textContent=s.saving;
+      const record=await api.savePlace({...details,image_url:uploaded});
+      places=[...places.filter(place => place.id!==record.id),record]
+        .sort((a,b) => (a.sort ?? 0)-(b.sort ?? 0) || a.name.localeCompare(b.name));
       modal.close();
       drawPlaces();
-      notify(s.saved);
-    } catch { notify(s.viewError); }
-    finally { busy=false; save.disabled=false; }
-  }},
-    field(s.placeName,input(value.name,change => update("name",change),{required:true,maxlength:120})),
-    field(s.category,select(value.category,categoryOptions,{onchange:event => update("category",event.target.value)})),
-    field(s.region,input(value.region,change => update("region",change))),
-    field(s.sort,input(value.sort,change => update("sort",Number(change)),{type:"number",step:1})),
-    field(s.description,textarea(value.description,change => update("description",change)),"full"),
-    coordinate(s.latitude,"lat",value,update,90),coordinate(s.longitude,"lng",value,update,180),
-    photoField(s.photo,value.image_url,change => update("image_url",change)),
-    el("button",{class:"primary",type:"submit"},s.save));
-  modal = sheet(current ? s.editPlace : s.addReusable,form);
+      onSaved?.(record);
+      notify(location || !locationInput.value.trim() ? s.saved : s.savedNoPin);
+    } catch { status.textContent=s.viewError; }
+    finally {
+      saving=false;
+      busy=false;
+      controls.forEach(control => { control.disabled=false; });
+      save.textContent=s.save;
+    }
+  }
+  name.addEventListener("input",() => name.setCustomValidity(""));
 }
 function renderAccount() {
   const password = el("input",{type:"password",autocomplete:"new-password",minlength:6,required:true});

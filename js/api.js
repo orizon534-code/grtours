@@ -1,4 +1,5 @@
 import { CONFIG } from "../config.js";
+import { encodePhoto } from "./place-helpers.js";
 
 export const configured = /^https:\/\/[^/]+/.test(CONFIG.SUPABASE_URL) &&
   !CONFIG.SUPABASE_URL.includes("YOUR-PROJECT") && Boolean(CONFIG.SUPABASE_ANON_KEY) &&
@@ -73,18 +74,8 @@ export async function subscribe(onActivity, onTrip) {
     .subscribe();
   return () => sb.removeChannel(channel);
 }
-export async function uploadPhoto(file) {
-  const bitmap = await createImageBitmap(file);
-  const factor = Math.min(1,1200 / bitmap.width,1600 / bitmap.height);
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1,Math.round(bitmap.width * factor));
-  canvas.height = Math.max(1,Math.round(bitmap.height * factor));
-  canvas.getContext("2d").drawImage(bitmap,0,0,canvas.width,canvas.height);
-  bitmap.close();
-  const encode = type => new Promise(resolve => canvas.toBlob(resolve,type,.8));
-  let blob = await encode("image/webp");
-  if (blob?.type !== "image/webp") blob = await encode("image/jpeg");
-  if (!blob || !["image/webp","image/jpeg"].includes(blob.type)) throw new Error("IMAGE_ENCODING");
+export async function uploadPhoto(file,options) {
+  const blob = await encodePhoto(file,options);
   const path = `trips/${crypto.randomUUID()}.${blob.type === "image/webp" ? "webp" : "jpg"}`;
   const bucket = (await connection()).storage.from("trip-images");
   await data(bucket.upload(path,blob,{contentType:blob.type,cacheControl:"31536000",upsert:false}));

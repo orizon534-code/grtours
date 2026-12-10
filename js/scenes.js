@@ -21,10 +21,42 @@ const art = {
 const sceneObserver = new IntersectionObserver(entries => {
   for (const entry of entries) entry.target.classList.toggle("playing",entry.isIntersecting);
 });
-export function scene(type) {
+export function scene(type, name = "") {
   const node = svg("svg",{ viewBox:"0 0 320 180", class:`scene scene-${type}`, "aria-hidden":"true" });
   // All artwork comes from the fixed illustrations above.
   node.innerHTML = art[type] ?? art.drive;
+  if (name) {
+    let hash=0;
+    for (const letter of name.toLowerCase()) hash = (Math.imul(hash,31)+letter.codePointAt(0)) >>> 0;
+    const skies = ["#76b4ba,#f5c98e","#596b9a,#a68aab","#8fbab3,#f9c578","#516e93,#e5a488","#749a9c,#f4b48b"];
+    node.style.background = `linear-gradient(${skies[hash%skies.length]})`;
+    const orb = node.querySelector("circle");
+    if (orb && !["food","drive"].includes(type)) {
+      orb.setAttribute("cx",String(56+hash%211));
+      orb.setAttribute("cy",String(36+(hash>>>5)%32));
+      if (hash%4===1) { orb.setAttribute("fill","#f4eedb"); orb.setAttribute("r","14"); }
+    }
+    if (type === "temple") {
+      const shrine = /shrine|hanuman|ganapati|vinayaka|ganesha/i.test(name) || hash%4===0;
+      if (shrine) {
+        const [tower,trim,door] = [...node.querySelectorAll("path")].slice(1);
+        tower.setAttribute("d","M89 158v-31h14l56-55 57 55h15v31Z");
+        trim.setAttribute("d","M106 124h108m-83-26h56");
+        door.setAttribute("d","M151 158v-18a9 9 0 0 1 18 0v18Z");
+      } else {
+        node.querySelectorAll("path").forEach((part,i) => {
+          if (i) part.setAttribute("transform",`translate(${(hash%49)-24} 0) translate(160 158) scale(${.78+(hash>>>7)%40/100} ${.72+(hash>>>4)%32/100}) translate(-160 -158)`);
+        });
+      }
+    } else {
+      const feature = node.querySelector(".boat,.fall,.cloud,.wave");
+      if (feature) {
+        const layer=svg("g",{transform:`translate(${(hash>>>8)%32-16} ${(hash>>>13)%9-4})`});
+        feature.replaceWith(layer);
+        layer.append(feature);
+      }
+    }
+  }
   sceneObserver.observe(node);
   return node;
 }
@@ -48,8 +80,10 @@ export function icon(type) {
     svg("path",{d:marks[type] ?? marks.drive,fill:"none",stroke:"currentColor","stroke-width":1.6,"stroke-linecap":"round","stroke-linejoin":"round"}));
 }
 export function car() {
-  return svg("svg",{viewBox:"0 0 40 24",width:40,height:24,"aria-hidden":"true"},
-    svg("path",{d:"M2 17v-5l7-2 5-7h13l6 7 5 2v5Z",fill:"#F5A400",stroke:"#0B1F44","stroke-width":1.5}),
-    svg("path",{d:"m12 10 4-5h10l4 5Z",fill:"#EAF4F3"}),
-    svg("circle",{cx:10,cy:18,r:4,fill:"#0B1F44"}),svg("circle",{cx:30,cy:18,r:4,fill:"#0B1F44"}));
+  return svg("svg",{viewBox:"0 0 48 28",width:48,height:28,"aria-hidden":"true"},
+    svg("path",{d:"M3 20v-6l7-2 6-8h15l7 8 7 3v5l-3 3H6Z",fill:"#F5A400",stroke:"#0B1F44","stroke-width":2,"stroke-linejoin":"round"}),
+    svg("path",{d:"m14 12 4-5h11l5 5Z",fill:"#EAF4F3",stroke:"#0B1F44","stroke-width":1}),
+    svg("path",{d:"M41 16h4v3h-4z",fill:"#fff4ce"}),svg("path",{d:"M4 15h4v3H4z",fill:"#B3261E"}),
+    ...[12,35].map(cx => svg("g",{},svg("circle",{cx,cy:22,r:4.7,fill:"#0B1F44"}),
+      svg("circle",{cx,cy:22,r:1.7,fill:"#EAF4F3"}))));
 }

@@ -10,8 +10,9 @@ const app = document.getElementById("app");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const preview = new URLSearchParams(location.search).get("preview") === "1";
 const tracked = new Set();
-let state, pollTimer, saveTimer, frame, map, chips, road, carNode, markers = [];
-let undoItem, undoTimer, previousMarker;
+let state, pollTimer, saveTimer, frame, map, chips, road, carNode, dayNodes = [];
+let stopObserver, lastDriveOffset;
+let undoItem, undoTimer;
 
 function currentToken() {
   try { return decodeURIComponent(location.hash.slice(1)) || new URLSearchParams(location.search).get("t") || ""; }
@@ -29,8 +30,9 @@ function cleanPage() {
   map = null;
   releaseScenes(app);
   road = null;
-  markers = [];
-  previousMarker = null;
+  dayNodes = [];
+  lastDriveOffset = undefined;
+  stopObserver?.disconnect();
 }
 function inactive() {
   cleanPage();
@@ -43,7 +45,7 @@ async function openTrip() {
   undoItem = null;
   notify("");
   cleanPage();
-  const request = {token:currentToken(), snapshot:null, draft:[], editing:false, revision:0, persisted:0, failures:0};
+  const request = {token:currentToken(), snapshot:null, draft:[], editing:false, revision:0, persisted:0, failures:0, revealed:new Set(), drifted:new Set(), mapSeen:false, introSeen:false};
   state = request;
   if (!request.token) { inactive(); return; }
   loading();
@@ -110,20 +112,39 @@ function schedulePoll(immediate = false) {
   },immediate ? 0 : request.failures >= 3 ? 30000 : 5000);
 }
 
-function hero(trip, first) {
-  const source = imageURL(trip.cover_image) || CONFIG.BUSINESS.mainSite + "/img/murdeshwar-photo.webp";
-  const fallback = scene("beach");
-  fallback.setAttribute("preserveAspectRatio","xMidYMid slice");
-  const image = photo(source,"",1600,900,true);
-  image.className = "hero-photo";
-  image.addEventListener("error",() => image.remove(),{once:true});
-  const trail = svg("svg",{viewBox:"0 0 1000 88",preserveAspectRatio:"none",class:"hero-trail","aria-hidden":"true"},
-    svg("path",{d:"M-20 70 Q210 90 383 48 T725 53 T1030 25",fill:"none",stroke:"#f5a400","stroke-width":2,"stroke-dasharray":"7 9"}));
-  return el("section",{class:`hero ${first ? "hero-enter" : ""}`},fallback,image,
+function stopMedia(stop, className, priority = false) {
+  const media = el("div",{class:className});
+  const source = imageURL(stop?.image_url);
+  const fallback = () => {
+    const illustration = scene(stop?.category ?? "beach",stop?.title ?? "");
+    illustration.setAttribute("preserveAspectRatio","xMidYMid slice");
+    media.replaceChildren(illustration);
+  };
+  if (!source) fallback();
+  else {
+    const image = photo(source,"",900,675,priority);
+    if (priority) image.fetchPriority = "high";
+    const loaded = () => media.classList.add("photo-ready");
+    image.addEventListener("load",loaded,{once:true});
+    image.addEventListener("error",fallback,{once:true});
+    media.append(image);
+    if (image.complete && image.naturalWidth) loaded();
+  }
+  return media;
+}
+function hero(trip, firstStop, days, animate) {
+  const media = stopMedia(firstStop ?? {image_url:trip.cover_image},"hero-media",true);
+  const trail = svg("svg",{viewBox:"0 0 1000 46",preserveAspectRatio:"none","aria-hidden":"true"},
+    svg("path",{d:"M0 23H1000",fill:"none",stroke:"#f5a400","stroke-width":2,"stroke-dasharray":"8 10","vector-effect":"non-scaling-stroke"}));
+  const hint = button(svg("svg",{viewBox:"0 0 24 24",width:24,height:24,"aria-hidden":"true"},
+    svg("path",{d:"m5 9 7 7 7-7",fill:"none",stroke:"currentColor","stroke-width":2,"stroke-linecap":"round"})),
+    () => jump(document.getElementById("itinerary")),"hero-hint",{"aria-label":s.itinerary});
+  return el("section",{class:`hero ${animate ? "hero-enter" : ""}`},media,
     el("div",{class:"hero-shade"}),el("div",{class:"hero-content wrap"},
-      el("p",{class:"greeting"},s.hello(trip.customer_name)),
-      el("h1",{},trip.title),trip.welcome_note && el("p",{class:"welcome"},trip.welcome_note)),
-    el("div",{class:"hero-route"},trail,el("span",{class:"hero-car"},car())));
+      el("p",{class:"greeting"},s.hello(trip.customer_name)),el("h1",{},trip.title),
+      el("div",{class:"hero-chips"},el("span",{},s.duration(days)),trip.vehicle && el("span",{},trip.vehicle)),
+      trip.welcome_note && el("p",{class:"welcome"},trip.welcome_note),hint),
+    el("div",{class:"hero-route","aria-hidden":"true"},trail,el("span",{class:"hero-car"},car())));
 }
 function facts(trip, days) {
   const start = dateLabel(trip.start_date), end = dateLabel(trip.start_date,days-1);
@@ -147,11 +168,15 @@ function render({first = false,changed = new Set()} = {}) {
   chips = el("nav",{class:"day-chips wrap","aria-label":s.itinerary},
     Array.from({length:count},(_,i) => button(s.day(i+1),() => jump(document.getElementById(`day-${i+1}`)),"chip",{"data-day":i+1})));
   const header = el("header",{class:"trip-header"},el("div",{class:"wrap"},brand()),chips);
-  map = routeMap(draft,stop => jump(document.getElementById("stop-"+stopKey(stop))));
+  const ordered = days.flat();
+  const numbers = new Map(ordered.map((stop,index) => [stop,index+1]));
+  const model = state;
+  map = routeMap(ordered,stop => jump(document.getElementById("stop-"+stopKey(stop))),
+    model.mapSeen,() => { model.mapSeen=true; });
   const status = el("div",{id:"save-status",class:"save-status wrap",role:"status","aria-live":"polite"});
   carNode = el("div",{class:"road-car","aria-hidden":"true"},car());
   road = el("div",{class:"road"},carNode,
-    Array.from({length:count},(_,i) => daySection(i+1,days[i] ?? [],trip,editing,count,changed)));
+    Array.from({length:count},(_,i) => daySection(i+1,days[i] ?? [],trip,editing,count,changed,numbers)));
   const confirm = link(s.confirmTrip,confirmURL(),"button primary",true);
   confirm.addEventListener("click",() => { confirm.href = confirmURL(); });
   const closing = el("section",{class:"closing"},el("div",{class:"wrap"},
@@ -164,9 +189,11 @@ function render({first = false,changed = new Set()} = {}) {
     link(s.call,call(),"button secondary"),trip.can_edit && button(editing ? s.viewPlan : s.customize,toggleEdit,"secondary",{"data-focus":"mobile-edit"}));
   const desktopEdit = trip.can_edit && el("div",{class:"wrap desktop-edit"},
     button(editing ? s.viewPlan : s.customize,toggleEdit,"primary",{"data-focus":"desktop-edit"}));
-  app.replaceChildren(header,el("main",{},hero(trip,first),facts(trip,count),map?.section,desktopEdit,status,
-    el("section",{class:"journey wrap","aria-label":s.itinerary},el("h2",{},s.itinerary),road),closing),footer,controls);
-  markers = [...road.querySelectorAll(".stop-marker")];
+  app.replaceChildren(header,el("main",{},hero(trip,ordered[0],count,!model.introSeen),facts(trip,count),map?.section,desktopEdit,status,
+    el("section",{id:"itinerary",class:"journey wrap","aria-label":s.itinerary},el("h2",{},s.itinerary),road),closing),footer,controls);
+  model.introSeen = true;
+  dayNodes = [...road.querySelectorAll(".day")];
+  observeStops(model);
   if (previousFocus && !first) {
     [...app.querySelectorAll("[data-focus]")].find(node => node.dataset.focus === previousFocus)?.focus({preventScroll:true});
   }
@@ -174,40 +201,60 @@ function render({first = false,changed = new Set()} = {}) {
   updateStatus();
   scrollFrame();
 }
-function daySection(day,stops,trip,editing,count,changed) {
+function observeStops(model) {
+  stopObserver = new IntersectionObserver(entries => {
+    for (const {target,isIntersecting} of entries) {
+      const key = target.id;
+      if (isIntersecting) {
+        if (!model.revealed.has(key)) {
+          model.revealed.add(key);
+          target.classList.add("has-arrived","arriving");
+        }
+        if (!model.drifted.has(key)) target.classList.add("drifting");
+      } else if (target.classList.contains("drifting")) {
+        model.drifted.add(key);
+        target.classList.remove("drifting");
+      }
+    }
+  },{threshold:.18});
+  for (const stop of road.querySelectorAll(".stop")) {
+    if (model.revealed.has(stop.id)) stop.classList.add("has-arrived");
+    stopObserver.observe(stop);
+  }
+}
+function daySection(day,stops,trip,editing,count,changed,numbers) {
   return el("section",{class:"day",id:`day-${day}`},
-    el("header",{class:"milestone"},el("h3",{},s.day(day)),trip.start_date && el("p",{},dateLabel(trip.start_date,day-1))),
-    stops.length ? stops.map((stop,i) => stopCard(stop,i,stops,editing,count,changed)) : el("p",{class:"free-day"},s.free),
+    el("header",{class:"milestone"},stops[0] && stopMedia(stops[0],"day-photo"),
+      el("div",{class:"milestone-print"},el("h3",{},s.day(day)),trip.start_date && el("p",{},dateLabel(trip.start_date,day-1)))),
+    stops.length ? stops.map((stop,i) => stopCard(stop,i,stops,editing,count,changed,numbers.get(stop))) : el("p",{class:"free-day"},s.free),
     editing && button(s.addPlace,() => addPlace(day),"secondary add-place",{"data-focus":`add-${day}`}));
 }
-function stopCard(stop,index,stops,editing,count,changed) {
+function stopCard(stop,index,stops,editing,count,changed,number) {
   const key = stopKey(stop);
-  const fallback = () => scene(stop.category);
-  let picture;
-  if (imageURL(stop.image_url)) {
-    picture = photo(stop.image_url,stop.title);
-    picture.addEventListener("error",() => picture.replaceWith(fallback()),{once:true});
-  }
   const maps = "https://www.google.com/maps/search/?api=1&query=" +
     encodeURIComponent(hasCoords(stop) ? `${stop.lat},${stop.lng}` : `${stop.title}, Karnataka`);
   return el("article",{id:"stop-"+key,class:`stop ${changed.has(stop.id) ? "stop-changed" : ""}`},
-    el("span",{class:"stop-marker","aria-hidden":"true"}),
-    el("div",{class:"stop-inner"},el("div",{class:"stop-content"},
-      el("div",{class:"stop-meta"},icon(stop.category),category(stop.category),stop.time_label && el("span",{},stop.time_label)),
-      el("h3",{},stop.title),stop.description && el("p",{},stop.description),
-      stop.added_by === "customer" && el("span",{class:"added-tag"},s.added),
-      stop.note && !editing && el("p",{class:"stop-note"},s.yourNote(stop.note))),
-    el("div",{class:"stop-media"},picture ?? fallback()),el("div",{class:"stop-content"},link(s.maps,maps,"text-link",true),
-      editing && el("div",{class:"stop-edit"},
-        el("div",{class:"actions"},
-          button(s.up,() => move(stop,stops[index-1]),"secondary",{disabled:index===0,"data-focus":"up-"+key}),
-          button(s.down,() => move(stop,stops[index+1]),"secondary",{disabled:index===stops.length-1,"data-focus":"down-"+key}),
-          button(s.remove,() => remove(stop),"secondary remove",{"data-focus":"remove-"+key})),
-        field(s.moveDay,select(String(stop.day),Array.from({length:count},(_,i) => [String(i+1),s.day(i+1)]),
-          {onchange:event => { stop.day=Number(event.target.value); change(true); }})),
-        field(s.addNote,el("textarea",{maxlength:400,rows:2,oninput:event => {stop.note=event.target.value; change();}},stop.note || ""))))));
+    el("span",{class:"stop-marker","aria-hidden":"true"},String(number)),
+    el("div",{class:"stop-inner"},
+      el("div",{class:"stop-visual"},stopMedia(stop,"stop-media"),
+        el("div",{class:"stop-caption"},
+          stop.time_label && el("span",{class:"stop-time"},stop.time_label),
+          el("h3",{},stop.title))),
+      el("div",{class:"stop-content"},
+        el("div",{class:"stop-meta"},icon(stop.category),category(stop.category)),
+        stop.description && el("p",{},stop.description),
+        stop.added_by === "customer" && el("span",{class:"added-tag"},s.added),
+        stop.note && !editing && el("p",{class:"stop-note"},s.yourNote(stop.note)),
+        link(s.maps,maps,"button secondary map-button",true),
+        editing && el("div",{class:"stop-edit"},
+          el("div",{class:"actions"},
+            button(s.up,() => move(stop,stops[index-1]),"secondary",{disabled:index===0,"data-focus":"up-"+key}),
+            button(s.down,() => move(stop,stops[index+1]),"secondary",{disabled:index===stops.length-1,"data-focus":"down-"+key}),
+            button(s.remove,() => remove(stop),"secondary remove",{"data-focus":"remove-"+key})),
+          field(s.moveDay,select(String(stop.day),Array.from({length:count},(_,i) => [String(i+1),s.day(i+1)]),
+            {onchange:event => { stop.day=Number(event.target.value); change(true); }})),
+          field(s.addNote,el("textarea",{maxlength:400,rows:2,oninput:event => {stop.note=event.target.value; change();}},stop.note || ""))))));
 }
-
 function confirmURL() {
   const {trip} = state.snapshot;
   const base = s.confirmText(trip.customer_name ?? "",trip.title,tripURL(state.token));
@@ -336,8 +383,7 @@ function scrollFrame() {
     frame = null;
     if (!road || !chips) return;
     const pointer = innerHeight * .43;
-    const sections = [...road.querySelectorAll(".day")];
-    const day = sections.findLastIndex(section => section.getBoundingClientRect().top <= pointer) + 1 || 1;
+    const day = dayNodes.findLastIndex(section => section.getBoundingClientRect().top <= pointer) + 1 || 1;
     const chip = chips.children[day-1];
     if (chip?.getAttribute("aria-current") !== "true") {
       chips.querySelector("[aria-current]")?.removeAttribute("aria-current");
@@ -346,12 +392,13 @@ function scrollFrame() {
     }
     if (motion.matches) return;
     const bounds = road.getBoundingClientRect();
-    carNode.style.transform = `translateY(${Math.max(0,Math.min(bounds.height-24,pointer-bounds.top))}px)`;
-    const arrived = markers.findLast(marker => marker.getBoundingClientRect().top <= pointer);
-    if (arrived && arrived !== previousMarker) {
-      previousMarker = arrived;
-      arrived.classList.add("arrived");
+    const offset = Math.max(0,Math.min(bounds.height-31,pointer-bounds.top));
+    if (lastDriveOffset !== undefined && Math.abs(offset-lastDriveOffset)>2) {
+      carNode.classList.toggle("reversing",offset<lastDriveOffset);
     }
+    lastDriveOffset=offset;
+    carNode.style.transform = `translateY(${offset}px)`;
+
   });
 }
 if (!api.configured) app.replaceChildren(setup());
