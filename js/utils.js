@@ -101,4 +101,3 @@ export function select(value, choices, attrs = {}) {
   control.value = value;
   return control;
 }
-export const category = value => s.categoryNames[value] ?? s.categoryNames.drive;

@@ -3,13 +3,14 @@ import { CONFIG } from "../config.js";
 import { photoLink } from "./photo-link.js";
 import { openFreePhoto, starterPhotoCard } from "./free-photos.js";
 import { readCoordinates } from "./place-helpers.js";
-import { s, CATEGORIES, VEHICLES } from "./strings.js";
+import { s, VEHICLES } from "./strings.js";
+import { categoryInfo, categoryLabel, categorySelect } from "./categories.js";
+import { categoryChips, matchesPlace, openPlacePicker, placeIdentity } from "./place-picker.js";
 import { el, button, link, brand, message, setup, whatsapp, tripURL, sorted, dayCount, dateLabel, imageURL,
-  photo, notify, sheet, confirmAction, field, select, category } from "./utils.js";
+  photo, notify, sheet, confirmAction, field, select } from "./utils.js";
 
 const app = document.getElementById("app");
 const reads = JSON.parse(localStorage.getItem("gr-tour-reads") || "{}");
-const categoryOptions = CATEGORIES.map(value => [value,category(value)]);
 const tripFields = ["id","title","customer_name","customer_phone","start_date","travelers","vehicle",
   "welcome_note","cover_image","allow_customer_edit","is_active"];
 const stopFields = ["id","day","title","category","description","time_label","image_url","lat","lng","note","added_by"];
@@ -21,7 +22,7 @@ const textarea = (value,change) => el("textarea",{rows:3,oninput:event => change
 const defaultTrip = () => ({title:"",customer_name:"",customer_phone:"",start_date:null,travelers:1,
   vehicle:VEHICLES[0],welcome_note:"",cover_image:null,allow_customer_edit:false,is_active:true});
 let verified = false, trips = [], places = [], editor, route = "", routeEpoch = 0, unsubscribe;
-let tripFilter = "all", tripQuery = "", placeQuery = "", withoutPhoto = false, pendingUploads = 0, busy = false;
+let tripFilter = "all", tripQuery = "", placeQuery = "", placeCategory = "", withoutPhoto = false, pendingUploads = 0, busy = false;
 const switchesInFlight = new Set();
 let starterView;
 const photoPending = pending => { pendingUploads += pending ? 1 : -1; };
@@ -372,14 +373,14 @@ function editDay(day) {
         renderEditor();
       },"secondary destructive")),
     stops.length ? stops.map((stop,i) => editStop(stop,stops,i)) : el("p",{class:"muted"},s.free),
-    button(s.addPlace,() => choosePlace(day),"secondary"));
+    button("+ Add stop",() => choosePlace(day),"secondary"));
 }
 function editStop(stop,stops,index) {
   const update = (key,value) => { stop[key]=value; mark(); };
   const details = el("details",{class:"editor-stop",open:editor.open.has(stop)});
   const summary = el("summary",{},
     el("span",{class:"time"},stop.time_label || "—"),
-    el("strong",{},stop.title || s.customStop),el("span",{class:"muted"},category(stop.category),
+    el("strong",{},stop.title || s.customStop),el("span",{class:"muted"},categoryLabel(stop.category),
       el("small",{class:"no-photo",hidden:Boolean(imageURL(stop.image_url))},s.noPhoto)));
   details.append(summary);
   details.addEventListener("toggle",() => details.open ? editor?.open.add(stop) : editor?.open.delete(stop));
@@ -392,12 +393,13 @@ function editStop(stop,stops,index) {
     button(s.up,() => reorder(stops[index-1]),"secondary",{disabled:index === 0}),
     button(s.down,() => reorder(stops[index+1]),"secondary",{disabled:index === stops.length-1}),
     field(s.moveDay,select(String(stop.day),Array.from({length:editor.days},(_,i) => [String(i+1),s.day(i+1)]),
-      {onchange:event => {update("day",Number(event.target.value));renderEditor();}})));
+      {onchange:event => {update("day",Number(event.target.value));renderEditor();}})),
+    button(s.remove,() => removeEditorStop(stop),"secondary destructive"));
   details.append(el("div",{class:"form-grid stop-form"},
     field(s.stopTitle,input(stop.title,value => {update("title",value);summary.children[1].textContent=value || s.customStop;},{required:true,maxlength:120,oninvalid:() => {details.open=true;}})),
     field(s.time,input(stop.time_label,value => {update("time_label",value);summary.children[0].textContent=value || "—";},{maxlength:60})),
-    field(s.category,select(stop.category,categoryOptions,{onchange:event => {
-      update("category",event.target.value); summary.children[2].textContent=category(stop.category);
+    field(s.category,categorySelect(stop.category,{onchange:event => {
+      update("category",event.target.value); summary.querySelector(".category-label").replaceWith(categoryLabel(stop.category));
     }})),
     field(s.description,textarea(stop.description,value => update("description",value)),"full"),
     coordinate(s.latitude,"lat",stop,update,90),coordinate(s.longitude,"lng",stop,update,180),
@@ -405,55 +407,53 @@ function editStop(stop,stops,index) {
       update("image_url",value);
       summary.querySelector(".no-photo").hidden=Boolean(imageURL(value));
     },() => stop.title),
-    stop.note && field(s.customerNote,el("textarea",{readonly:true,rows:2},stop.note),"full"),
-    el("div",{class:"actions full"},
-      button(s.remove,() => {
-        editor.stops = editor.stops.filter(item => item !== stop);
-        editor.open.delete(stop);
-        mark(); renderEditor();
-      },"secondary destructive"))));
+    stop.note && field(s.customerNote,el("textarea",{readonly:true,rows:2},stop.note),"full")));
   return el("div",{class:"editable-stop"},details,controls);
 }
 function coordinate(label,key,row,update,max) {
   return field(label,input(row[key],value => update(key,value === "" ? null : Number(value)),{type:"number",step:"any",min:-max,max}));
 }
-function placeThumb(place) {
-  const thumb=el("span",{class:"place-thumb","aria-hidden":"true"});
-  if (imageURL(place.image_url)) {
-    const picture=photo(place.image_url,"",96,96);
-    picture.addEventListener("error",() => picture.remove(),{once:true});
-    thumb.append(picture);
-  }
-  return thumb;
+function removeEditorStop(stop) {
+  const model=editor;
+  const index=model.stops.indexOf(stop);
+  const wasOpen=model.open.delete(stop);
+  model.stops.splice(index,1);
+  mark();
+  renderEditor();
+  const expires=Date.now()+5000;
+  notify("Stop removed",button(s.undo,() => {
+    if (editor!==model || Date.now()>expires || model.stops.includes(stop)) return;
+    model.stops.splice(index,0,stop);
+    if (wasOpen) model.open.add(stop);
+    mark();
+    renderEditor();
+    notify("");
+  }),5000);
 }
 function choosePlace(day) {
-  if (editor.stops.length >= 80) { notify(s.limit); return; }
-  const query = input("",draw,{type:"search"});
-  const filter=select("",[["",s.all],...categoryOptions],{onchange:draw});
-  const outputs = el("div",{class:"picker-results"});
-  const modal = sheet(s.addPlace,el("div",{class:"picker"},
-    el("div",{class:"picker-filter"},field(s.findPlace,query),field(s.placeType,filter)),outputs,el("div",{class:"actions"},
-      button(s.newPlace,() => { modal.close(); placeForm(null,insert); },"primary"),
-      button(s.customStop,() => insert(),"secondary"))));
-  function draw() {
-    const needle = query.value.trim().toLowerCase();
-    const matches = places.filter(place => (!filter.value || place.category===filter.value) &&
-      [place.name,place.region,category(place.category)].some(value => value?.toLowerCase().includes(needle)));
-    outputs.replaceChildren(...(matches.length ? matches.map(place => button([placeThumb(place),el("span",{},place.name)],
-      () => insert(place),"secondary place-choice")) : [el("p",{},s.noPlaces)]));
-  }
+  const model=editor;
+  if (model.stops.length >= 80) { notify(s.limit); return; }
+  openPlacePicker({title:"+ Add stop",getPlaces:() => places,add:insert,
+    newPlace:() => placeForm(null,insert),customStop:() => insert(),
+    async create(name) {
+      if (model.stops.length >= 80) { notify(s.limit); return null; }
+      const existing=places.find(place => place.name.toLowerCase()===name.toLowerCase());
+      if (existing) return existing;
+      const record=await api.savePlace({name,category:"town"});
+      places.unshift(record);
+      return record;
+    }});
   function insert(place) {
-    if (editor.stops.length >= 80) { notify(s.limit); return; }
-    const stop = {day,title:place?.name ?? "",category:place?.category ?? "town",description:place?.description ?? "",
+    if (editor!==model) return false;
+    if (model.stops.length >= 80) { notify(s.limit); return false; }
+    const stop={day,title:place?.name ?? "",category:categoryInfo(place?.category).code,description:place?.description ?? "",
       time_label:"",image_url:ownPhotoPath(place?.image_url) || null,lat:place?.lat ?? null,lng:place?.lng ?? null,note:"",added_by:"admin"};
-    editor.stops.push(stop);
-    if (!place) editor.open.add(stop);
+    model.stops.push(stop);
+    if (!place) model.open.add(stop);
     mark();
-    if (modal.open) modal.close();
     renderEditor();
+    return true;
   }
-  draw();
-  query.focus();
 }
 async function saveEditor(event) {
   event.preventDefault();
@@ -593,6 +593,7 @@ function renderPlaces() {
         withoutPhoto=event.target.checked;
         drawPlaces();
       }}),s.withoutPhoto)),
+    categoryChips(placeCategory,code => { placeCategory=code; drawPlaces(); }),
     el("div",{id:"place-results"}),nextStarter.card]);
   starterView = nextStarter;
   drawPlaces();
@@ -601,27 +602,43 @@ function drawPlaces() {
   const target = document.getElementById("place-results");
   if (!target) return;
   const needle = placeQuery.trim().toLowerCase();
-  const rows = places.filter(place => (!withoutPhoto || !imageURL(place.image_url)) && [place.name,place.region,category(place.category)].some(value => value?.toLowerCase().includes(needle)));
+  const rows=places.filter(place => (!withoutPhoto || !imageURL(place.image_url)) && matchesPlace(place,needle,placeCategory));
   target.replaceChildren(...(rows.length ? rows.map(place => el("article",{class:"place-row"},
-    el("div",{},el("h3",{},place.name),!imageURL(place.image_url) && el("small",{class:"no-photo"},s.noPhoto),
-      el("p",{class:"muted"},[category(place.category),place.region].filter(Boolean).join(" · "))),
-    el("div",{class:"actions"},button(s.editPlace,() => placeForm(place),"secondary"),
-      button(s.delete,async () => {
-        if (!await confirmAction(s.deletePlace,s.delete)) return;
-        try { await api.deletePlace(place.id); places = await api.listPlaces(); drawPlaces(); }
-        catch { notify(s.viewError); }
-      },"secondary destructive")))) : [el("p",{class:"empty"},s.noPlaces)]));
+    el("div",{class:"place-row-copy"},placeIdentity(place),!imageURL(place.image_url) && el("small",{class:"no-photo"},s.noPhoto)),
+    el("div",{class:"actions"},button("Edit",() => placeForm(place),"secondary"),
+      button(s.remove,() => removeSavedPlace(place),"secondary destructive")))) : [el("p",{class:"empty"},s.noPlaces)]));
+}
+async function removeSavedPlace(place) {
+  if (!await confirmAction(`Remove ${place.name} from saved places? Trips that already use it are not changed.`,s.remove)) return;
+  try {
+    await api.deletePlace(place.id);
+    const index=places.findIndex(item => item.id===place.id);
+    places=places.filter(item => item.id!==place.id);
+    drawPlaces();
+    const expires=Date.now()+5000;
+    notify(s.removed,button(s.undo,async event => {
+      if (Date.now()>expires) return;
+      event.currentTarget.disabled=true;
+      try {
+        const restored=await api.restorePlace(place);
+        places.splice(Math.max(0,index),0,restored);
+        drawPlaces();
+        notify(s.saved);
+      } catch { notify(s.viewError); }
+    }),5000);
+  } catch { notify(s.viewError); }
 }
 function placeForm(current, onSaved) {
   const value={...pick(current ?? {},["id","name","category","region","description","lat","lng","image_url","sort"])};
   const name=el("input",{value:value.name,required:true,maxlength:120,autocomplete:"off"});
   const locationInput=el("input",{value:value.lat != null && value.lng != null ? `${value.lat}, ${value.lng}` : "",
     spellcheck:"false",placeholder:s.locationExample,oninput:checkCoordinates});
-  const description=el("input",{value:value.description,maxlength:150});
+  const region=el("input",{value:value.region});
+  const description=el("textarea",{value:value.description,rows:2});
+  const type=categorySelect(value.category);
   const locationNote=el("small",{class:"muted",role:"status","aria-live":"polite"});
   const status=el("p",{class:"error",role:"status","aria-live":"polite"});
   const preview=el("div",{class:"photo-preview"});
-  let selectedCategory=CATEGORIES.includes(value.category) ? value.category : "town";
   let modal, objectURL, pendingFile, saving=false, linkPending=false, uploaded=value.image_url ?? null;
   const file=el("input",{type:"file",accept:"image/*",hidden:true,onchange:() => {
     const next=file.files[0];
@@ -643,10 +660,6 @@ function placeForm(current, onSaved) {
     drawPhoto("");
   },"secondary");
   const geo=button(s.useLocation,locate,"secondary");
-  const options=categoryOptions.map(([key,label]) => button(label,() => {
-    selectedCategory=key;
-    options.forEach((option,i) => option.setAttribute("aria-pressed",String(categoryOptions[i][0]===key)));
-  },"secondary",{"aria-pressed":String(selectedCategory===key)}));
   const save=el("button",{type:"submit",class:"primary"},s.save);
   const onPhotoSaved = saved => {
     uploaded=saved;
@@ -668,14 +681,13 @@ function placeForm(current, onSaved) {
     paste.setDisabled(pending);
   }),"secondary");
   const form=el("form",{class:"place-form",onsubmit:submit},
-    field(s.simpleName,name),
+    field(s.simpleName,name),field(s.category,type),field(s.region,region),field(s.description,description),
+    el("div",{class:"stack"},field(s.where,locationInput),locationNote,geo),
     el("div",{class:"stack"},el("strong",{},s.photo),preview,
       el("div",{class:"photo-actions"},photoButton,paste.toggle,free,file),
       paste.box,el("div",{class:"actions"},remove,photoStatus)),
-    el("div",{class:"stack"},field(s.where,locationInput),locationNote,geo),
-    el("div",{class:"stack"},el("strong",{},s.placeType),el("div",{class:"place-types",role:"group","aria-label":s.placeType},options)),
-    field(s.oneLine,description),status,save);
-  modal=sheet(current ? s.editPlace : s.newPlace,form);
+    status,save);
+  modal=sheet(current ? s.editPlace : s.addReusable,form);
   modal.addEventListener("cancel",event => { if (saving || linkPending) event.preventDefault(); });
   modal.addEventListener("click",event => {
     if ((saving || linkPending) && event.target===modal) event.stopImmediatePropagation();
@@ -713,9 +725,9 @@ function placeForm(current, onSaved) {
     if (busy || saving || linkPending || pendingUploads) return;
     if (!name.value.trim()) { name.setCustomValidity(s.nameRequired); name.reportValidity(); return; }
     const location=checkCoordinates();
-    const details={...value,name:name.value.trim(),category:selectedCategory,description:description.value.trim(),
+    const details={...value,name:name.value.trim(),category:type.value,region:region.value.trim() || null,description:description.value.trim(),
       lat:location?.lat ?? null,lng:location?.lng ?? null};
-    const controls=[...modal.querySelectorAll("input,button")].filter(control => !control.disabled);
+    const controls=[...modal.querySelectorAll("input,button,select,textarea")].filter(control => !control.disabled);
     controls.forEach(control => { control.disabled=true; });
     saving=true;
     busy=true;
@@ -730,8 +742,20 @@ function placeForm(current, onSaved) {
       }
       save.textContent=s.saving;
       const record=await api.savePlace({...details,image_url:uploaded});
-      places=[...places.filter(place => place.id!==record.id),record]
-        .sort((a,b) => (a.sort ?? 0)-(b.sort ?? 0) || a.name.localeCompare(b.name));
+      if (current) places=places.map(place => place.id===record.id ? record : place);
+      else {
+        places.unshift(record);
+        const results=document.getElementById("place-results");
+        if (results) {
+          placeQuery="";
+          placeCategory="";
+          withoutPhoto=false;
+          document.querySelector(".filters input[type=search]").value="";
+          document.querySelector(".missing-filter input").checked=false;
+          const chips=results.previousElementSibling;
+          chips.replaceWith(categoryChips("",code => { placeCategory=code; drawPlaces(); }));
+        }
+      }
       modal.close();
       drawPlaces();
       onSaved?.(record);

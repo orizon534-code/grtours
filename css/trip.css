@@ -87,7 +87,6 @@ body { background:linear-gradient(160deg,#e9f3ff 0%,#eef4fb 44%,#fff 100%); }
 .journey-title h3 { margin:0 0 5px; font-size:clamp(1.0625rem,3.8vw,1.55rem); letter-spacing:-.025em }
 .kn { font-size:.8125rem; line-height:1.35; text-align:right; font-weight:600; color:#a52032 }
 .stop-subtitle,.journey-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:.8125rem }
-.red-dot { border-radius:50%; width:7px; height:7px; background:var(--red) }
 .gold-chip { display:inline-flex; padding:2px 8px; border-radius:999px; background:#ffe2a1; color:var(--navy); font-size:.8125rem; font-weight:700 }
 .journey-bullets { padding-inline-start:18px; margin:5px 0 6px; font-size:.8125rem; line-height:1.35 }
 .journey-bullets:empty { display:none }
@@ -175,9 +174,6 @@ body { background:linear-gradient(160deg,#e9f3ff 0%,#eef4fb 44%,#fff 100%); }
 .stop-edit button { padding-inline:10px }
 .stop-edit .remove { color:var(--alert) }
 .add-between { margin:0 0 9px }
-.place-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
-.place-grid button { display:grid; gap:4px; align-content:start; padding:5px; font-size:.8125rem; border-radius:14px; overflow:hidden }
-.picker-photo { aspect-ratio:4/3; width:100%; border-radius:12px }
 .floating-contact { display:flex; align-items:end; gap:8px; position:fixed; z-index:3; right:calc(8px + var(--safe-right)); bottom:calc(8px + var(--safe-bottom)); }
 .floating-contact .floating { width:44px; min-height:44px; padding:0; border-radius:50%; box-shadow:0 4px 12px #0b1f4428 }
 .itinerary-in-view .floating-contact { flex-direction:column }

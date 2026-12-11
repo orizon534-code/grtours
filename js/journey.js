@@ -1,7 +1,7 @@
 import { CONFIG } from "../config.js";
 import { s } from "./strings.js";
-import { el, button, link, photo, category, hasCoords } from "./utils.js";
-import { icon } from "./scenes.js";
+import { el, button, link, photo, hasCoords } from "./utils.js";
+import { categoryIcon, categoryLabel } from "./categories.js";
 import { kannadaName } from "./kn-names.js";
 
 export function customerPhoto(value) {
@@ -21,7 +21,7 @@ export function media(stop,cls,priority=false,plain=false) {
   const fallback=() => {
     tile.classList.remove("has-photo");
     tile.classList.add("media-fallback");
-    tile.replaceChildren(...(plain ? [] : [icon(stop?.category ?? "drive")]));
+    tile.replaceChildren(...(plain ? [] : [categoryIcon(stop?.category)]));
   };
   if (!source) fallback();
   else {
@@ -34,10 +34,10 @@ export function media(stop,cls,priority=false,plain=false) {
   return tile;
 }
 
-export function directions(stops) {
+export function directions(stops,{pinsOnly=false}={}) {
   const points=stops.map(stop => hasCoords(stop) ? `${stop.lat},${stop.lng}` :
-    stop.title ? `${stop.title}, Karnataka` : "").filter(Boolean);
-  if (!points.length) return "";
+    !pinsOnly && stop.title ? `${stop.title}, Karnataka` : "").filter(Boolean);
+  if (!points.length || (pinsOnly && points.length<2)) return "";
   if (points.length===1) return mapsURL(stops[0]);
   const url=new URL("https://www.google.com/maps/dir/");
   url.search=new URLSearchParams({api:"1",origin:points[0],destination:points.at(-1)});
@@ -45,8 +45,9 @@ export function directions(stops) {
   return url.href;
 }
 
-export const mapsURL = stop => "https://www.google.com/maps/search/?api=1&query="+
-  encodeURIComponent(hasCoords(stop) ? `${stop.lat},${stop.lng}` : `${stop.title}, Karnataka`);
+const mapQuery = stop => hasCoords(stop) ? `${stop.lat},${stop.lng}` :
+  [stop.title,stop.region,"India"].filter(Boolean).join(", ");
+export const mapsURL = stop => "https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(mapQuery(stop));
 
 function artwork(file,width,height,cls) {
   return el("img",{src:`../assets/journey/${file}`,width,height,alt:"",decoding:"async",class:cls});
@@ -63,8 +64,7 @@ function info(stop,day,done) {
   if (!stop) return el("article",{class:"journey-info glass"},el("h3",{},s.free));
   return el("article",{class:"journey-info glass"},
     el("div",{class:"journey-title"},el("h3",{},stop.title),local && el("span",{class:"kn",lang:"kn"},local)),
-    el("div",{class:"stop-subtitle"},el("span",{class:"red-dot","aria-hidden":"true"}),
-      stop.region || category(stop.category),stop.time_label && el("span",{class:"gold-chip"},stop.time_label)),
+    el("div",{class:"stop-subtitle"},categoryLabel(stop.category),stop.time_label && el("span",{class:"gold-chip"},stop.time_label)),
     el("ul",{class:"journey-bullets"},bullets(stop.description).map(line => el("li",{},line))),
     el("div",{class:"journey-actions"},link(s.maps,mapsURL(stop),"button secondary",true),
       done && el("span",{class:"gold-chip end-day"},s.dayDone(day))));

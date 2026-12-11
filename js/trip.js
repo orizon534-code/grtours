@@ -2,9 +2,11 @@ import * as api from "./customer-api.js";
 import { CONFIG } from "../config.js";
 import { s } from "./strings.js";
 import { el, button, link, whatsapp, call, tripURL, sorted, grouped, dateLabel,
-  message, setup, notify, sheet, field, select, category } from "./utils.js";
+  message, setup, notify, sheet, field, select, hasCoords } from "./utils.js";
 import { svg } from "./scenes.js";
-import { media, makeJourney, mapsURL, directions } from "./journey.js";
+import { categoryInfo, categoryLabel } from "./categories.js";
+import { openPlacePicker } from "./place-picker.js";
+import { customerPhoto, media, makeJourney, mapsURL, directions } from "./journey.js";
 
 const app = document.getElementById("app");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -81,6 +83,7 @@ async function refresh(request, initial = false, force = false) {
     request.draft = next.stops.map(stop => ({...stop}));
     if (!next.trip.can_edit) request.editing = false;
     render({first:!before});
+    loadPlaceRegions(request);
     if (before && !force) notify(before.trip.can_edit && !next.trip.can_edit ? s.editOff : s.updated);
   } catch (error) {
     request.failures++;
@@ -89,6 +92,18 @@ async function refresh(request, initial = false, force = false) {
     request.fetching = false;
     if (request === state) schedulePoll();
   }
+}
+async function loadPlaceRegions(request) {
+  if (request.regionsLoading || request.regions ||
+      !request.draft.some(stop => !hasCoords(stop) && !decorate(stop,request.snapshot.places).region)) return;
+  request.regionsLoading=true;
+  try {
+    const places=await api.listPlaceRegions();
+    if (request!==state || !request.snapshot) return;
+    request.regions=new Map(places.map(place => [place.name,place.region]));
+    render();
+  } catch { /* A Maps name search still works without a saved region. */ }
+  finally { request.regionsLoading=false; }
 }
 function dirty(request = state) { return request.revision !== request.persisted; }
 function schedulePoll(immediate = false) {
@@ -146,10 +161,9 @@ function jump(target) {
 
 function decorate(stop,places) {
   if (stop.image_url && stop.region) return stop;
-  const place=places.find(value=>value.name===stop.title && value.category===stop.category);
-  if (!place) return stop;
-  return {...stop,region:place.region,
-    image_url:stop.image_url || (stop.added_by==="customer" ? place.image_url : "")};
+  const place=places.find(value=>value.name===stop.title);
+  return {...stop,region:stop.region || place?.region || state.regions?.get(stop.title),
+    image_url:stop.image_url || (stop.added_by==="customer" ? place?.image_url : "")};
 }
 
 function render({first=false}={}) {
@@ -226,12 +240,13 @@ async function shareTrip() {
 function dayList(day,stops,trip,editing,count) {
   const add=(after) => button(s.addBetween,()=>addPlace(day,after),"secondary add-between",
     {"data-focus":"add-"+(after ? stopKey(after) : day)});
+  const route=directions(stops,{pinsOnly:true});
   return el("section",{class:"itinerary-day",id:`day-${day}`},
     el("header",{class:"itinerary-day-head"},el("h3",{},s.day(day)),
       trip.start_date && el("span",{class:"muted"},dateLabel(trip.start_date,day-1))),
     stops.length ? stops.map((stop,i)=>[stopCard(stop,i,stops,editing,count),editing && add(stop)]) :
       [el("p",{class:"muted"},s.free),editing && add(null)],
-    stops.length && link(s.dayRoute,directions(stops),"button secondary day-route",true));
+    route && link(s.dayRoute,route,"button secondary day-route",true));
 }
 
 function stopCard(stop,index,stops,editing,count) {
@@ -240,10 +255,10 @@ function stopCard(stop,index,stops,editing,count) {
   return el("article",{class:"itinerary-stop glass",id:"stop-"+key},
     el("div",{class:"itinerary-summary"},media(photoStop,"stop-thumb"),
       el("div",{class:"stop-copy"},stop.time_label && el("span",{class:"stop-time"},stop.time_label),
-        el("h4",{},stop.title),el("small",{class:"muted"},photoStop.region || category(stop.category)))),
+        el("h4",{},stop.title),el("small",{class:"muted"},categoryLabel(stop.category)))),
     stop.description && el("p",{},stop.description),
     stop.note && !editing && el("p",{class:"stop-note"},s.yourNote(stop.note)),
-    link(s.maps,mapsURL(stop),"button secondary",true),
+    link(s.maps,mapsURL(photoStop),"button secondary",true),
     editing && el("div",{class:"stop-edit"},
       el("div",{class:"actions"},
         button(s.up,()=>move(stop,stops[index-1]),"secondary",{disabled:index===0,"data-focus":"up-"+key}),
@@ -299,30 +314,21 @@ function remove(stop) {
   undoTimer = setTimeout(() => { undoItem = null; queueSave(0); },5000);
 }
 function addPlace(day,after) {
-  if (state.draft.length >= 80) { notify(s.limit); return; }
-  const results = el("div",{class:"picker-results place-grid"});
-  const query = el("input",{type:"search",oninput:renderResults});
-  const custom = el("input",{required:true,maxlength:120});
-  const form = el("form",{class:"stack",onsubmit:event => {
-    event.preventDefault();
-    if (custom.value.trim()) add({name:custom.value.trim(),category:"town"});
-  }},field(s.customPlace,custom),el("button",{class:"primary"},s.add));
-  const modal = sheet(s.addPlace,el("div",{class:"picker"},field(s.findPlace,query,"picker-search"),results,form));
-  modal.classList.add("sheet-picker");
-  function renderResults() {
-    const needle = query.value.trim().toLowerCase();
-    const places = state.snapshot.places.filter(place => [place.name,place.region].some(value => value?.toLowerCase().includes(needle)));
-    results.replaceChildren(...(places.length ? places.map(place => button([media(place,"picker-photo"),el("span",{},place.name)],() => add(place),"secondary")) : [el("p",{},s.noPlaces)]));
-  }
+  const request=state;
+  if (request.draft.length >= 80) { notify(s.limit); return; }
+  const picker=openPlacePicker({title:s.addPlace,getPlaces:() => request.snapshot.places,
+    source:customerPhoto,add,create:name => ({name,category:"town"})});
+  let anchor=after;
   function add(place) {
-    const index=after ? state.draft.indexOf(after)+1 : state.draft.length;
-    state.draft.splice(index,0,{localKey:crypto.randomUUID(),day,title:place.name,category:place.category,
-      description:place.description ?? "",lat:place.lat ?? null,lng:place.lng ?? null,note:"",added_by:"customer"});
-    modal.close();
+    if (state!==request || !request.editing) { picker.close(); return false; }
+    if (request.draft.length >= 80) { notify(s.limit); return false; }
+    const index=anchor && request.draft.includes(anchor) ? request.draft.indexOf(anchor)+1 : request.draft.length;
+    anchor={localKey:crypto.randomUUID(),day,title:place.name,category:categoryInfo(place.category).code,
+      description:place.description ?? "",lat:place.lat ?? null,lng:place.lng ?? null,note:"",added_by:"customer"};
+    request.draft.splice(index,0,anchor);
     change(true);
+    return true;
   }
-  renderResults();
-  query.focus();
 }
 function updateStatus() {
   const target = document.getElementById("save-status");

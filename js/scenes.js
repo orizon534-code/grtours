@@ -64,21 +64,6 @@ export function releaseScenes(parent) {
   parent.querySelectorAll(".scene").forEach(node => sceneObserver.unobserve(node));
 }
 
-const marks = {
-  temple:"M3 21h18M6 21v-7h12v7M8 14v-4h8v4m-6-4V7h4v3m-2-3V3",
-  beach:"M3 16q3-3 6 0t6 0t6 0M3 20q3-3 6 0t6 0t6 0M8 11a4 4 0 1 1 8 0",
-  waterfall:"M3 4h12v5h6M7 7v10m4-8v9m4-6v6M3 21h18",
-  hills:"M3 20 10 6l4 8 3-4 4 10Z",
-  island:"M3 17h18l-3 4H6Zm9-2V4l-6 10Zm3-9 4 8h-4",
-  town:"M3 21V9h7v12m0 0V4h6v17m0-10h5v10Z",
-  stay:"m3 11 9-8 9 8m-16-2v12h14V9m-9 12v-7h4v7",
-  food:"M4 10h13v5a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4Zm13 1h2a2 2 0 0 1 0 4h-2M8 7V4m4 3V4M3 22h17",
-  drive:"m3 16 2-6h14l2 6v3H3Zm3 3v2m12-2v2M5 14h14"
-};
-export function icon(type) {
-  return svg("svg",{viewBox:"0 0 24 24",width:22,height:22,"aria-hidden":"true"},
-    svg("path",{d:marks[type] ?? marks.drive,fill:"none",stroke:"currentColor","stroke-width":1.6,"stroke-linecap":"round","stroke-linejoin":"round"}));
-}
 export function car() {
   return svg("svg",{viewBox:"0 0 48 28",width:48,height:28,"aria-hidden":"true"},
     svg("path",{d:"M3 20v-6l7-2 6-8h15l7 8 7 3v5l-3 3H6Z",fill:"#F5A400",stroke:"#0B1F44","stroke-width":2,"stroke-linejoin":"round"}),

@@ -1,4 +1,3 @@
-export const CATEGORIES = ["temple", "beach", "waterfall", "hills", "island", "town", "stay", "food", "drive"];
 export const VEHICLES = ["5-seater car", "7-seater MUV", "11-seater tempo traveller", "Other"];
 export const s = {
   brand: "GR TOURS & TRAVELS", tagline: "Safe journey, happy memories.",
@@ -82,6 +81,5 @@ export const s = {
   deletePlace: "Delete this reusable place?", changePassword: "Change password", newPassword: "New password",
   backup: "Download a backup", backupReady: "Backup downloaded", passwordChanged: "Password updated",
   planConflict: "The plan changed while you were editing. Reopen the trip before saving to see the latest stops.",
-  saveBeforeRestore: "Save or discard your edits before restoring a plan.",
-  categoryNames: {temple:"Temple",beach:"Beach",waterfall:"Waterfall",hills:"Hills",island:"Island",town:"Town",stay:"Stay",food:"Food",drive:"Drive"}
+  saveBeforeRestore: "Save or discard your edits before restoring a plan."
 };

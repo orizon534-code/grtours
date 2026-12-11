@@ -5,6 +5,14 @@ const key = CONFIG.SUPABASE_ANON_KEY;
 export const configured = /^https:\/\/[^/]+/.test(base) &&
   !base.includes("YOUR-PROJECT") && Boolean(key) && key !== "YOUR-PUBLIC-ANON-KEY";
 
+export async function listPlaceRegions() {
+  const headers={apikey:key};
+  if (key.startsWith("eyJ")) headers.Authorization=`Bearer ${key}`;
+  const response=await fetch(`${base}/rest/v1/places?select=name,region&region=not.is.null&order=name,id`,{headers});
+  if (!response.ok) throw new Error("Could not load place regions");
+  return response.json();
+}
+
 async function rpc(name, body) {
   const headers = {apikey:key, "Content-Type":"application/json"};
   if (key.startsWith("eyJ")) headers.Authorization = `Bearer ${key}`;

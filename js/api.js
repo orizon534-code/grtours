@@ -62,6 +62,9 @@ export async function setPlacePhoto(place,image_url) {
   const match = place.image_url == null ? update.is("image_url",null) : update.eq("image_url",place.image_url);
   return data(match.select().maybeSingle());
 }
+export async function restorePlace(place) {
+  return data((await connection()).from("places").insert(place).select().single());
+}
 export async function deletePlace(id) {
   return data((await connection()).from("places").delete().eq("id",id));
 }
