@@ -1,10 +1,11 @@
 import * as api from "./customer-api.js";
-import { CONFIG } from "../config.js";
+import { CONFIG, CONTACT_PHONE_DISPLAY } from "../config.js";
 import { s } from "./strings.js";
 import { el, button, link, whatsapp, call, tripURL, sorted, grouped, dateLabel,
   message, setup, notify, sheet, field, select, hasCoords } from "./utils.js";
 import { svg } from "./scenes.js";
-import { categoryInfo, categoryLabel } from "./categories.js";
+import { categoryIcon, categoryInfo, categoryLabel } from "./categories.js";
+import { pickupTime } from "./pickup.js";
 import { openPlacePicker } from "./place-picker.js";
 import { customerPhoto, media, makeJourney, mapsURL, directions } from "./journey.js";
 
@@ -55,7 +56,8 @@ async function openTrip() {
 }
 function samePlan(a,b) {
   return a?.trip.updated_at === b.trip.updated_at &&
-    a?.trip.can_edit === b.trip.can_edit && JSON.stringify(a?.stops) === JSON.stringify(b.stops);
+    a?.trip.can_edit === b.trip.can_edit && a?.trip.pickup_time === b.trip.pickup_time &&
+    a?.trip.pickup_place === b.trip.pickup_place && JSON.stringify(a?.stops) === JSON.stringify(b.stops);
 }
 async function refresh(request, initial = false, force = false) {
   if (request !== state || request.fetching) return;
@@ -124,9 +126,9 @@ function chat(label=s.whatsapp,cls="button whatsapp") {
 }
 
 function hero(trip, first, days, animate) {
-  const start=dateLabel(trip.start_date);
-  const end=dateLabel(trip.start_date,days-1);
-  const facts=[s.duration(days),trip.vehicle,start && (days>1 ? `${start} – ${end}` : start)].filter(Boolean);
+  const time=pickupTime(trip.pickup_time);
+  const pickup=trip.pickup_place?.trim();
+  const facts=[time ? `Pickup ${time}` : pickup && "Pickup",pickup,s.duration(days),trip.vehicle].filter(Boolean);
   const title=trip.title || s.itinerary;
   const split=title.lastIndexOf(" ",Math.floor(title.length*.47));
   const boundary=split>0 ? split : title.indexOf(" ");
@@ -137,11 +139,7 @@ function hero(trip, first, days, animate) {
     el("span",{class:"gr-wordmark","aria-hidden":"true"},"G",el("i",{},"R")),el("span",{},"Tours & Travels"));
   const backdrop=media(first,"hero-photo",true,true);
   const artwork=el("div",{class:"hero-art","aria-hidden":"true"},
-    el("span",{class:"hero-cloud cloud-left"}),el("span",{class:"hero-cloud cloud-right"}),
-    el("div",{class:"hero-road"}),el("div",{class:"hero-illustration"},
-      el("img",{class:"hero-van",src:"../assets/journey/van-empty.webp",width:900,height:497,alt:""}),
-      el("div",{class:"hero-driver"},
-        el("img",{src:"../assets/journey/driver.webp",width:308,height:600,alt:""}),el("span",{},s.driverGreeting))));
+    el("span",{class:"hero-cloud cloud-left"}),el("span",{class:"hero-cloud cloud-right"}));
   return el("section",{class:"trip-hero"},
     backdrop,
     el("header",{class:"glass pill-header"},logo,chat(s.book,"button secondary")),
@@ -195,7 +193,7 @@ function render({first=false}={}) {
     el("p",{},s.tagline),el("div",{class:"actions"},chat(),link(s.call,call(),"button secondary"),
       button(s.shareTrip,shareTrip,"secondary"),trip.can_edit && button(s.customize,toggleEdit,"secondary",{"data-focus":"planner-edit"})));
   const floating=el("nav",{class:"floating-contact","aria-label":s.contact},
-    el("a",{href:call(),class:"button secondary floating","aria-label":s.call},contactIcon(false)),
+    el("a",{href:call(),class:"button secondary floating","aria-label":`${s.call} ${CONTACT_PHONE_DISPLAY}`},contactIcon(false)),
     chat(contactIcon(true),"button whatsapp floating"));
   floating.lastElementChild.setAttribute("aria-label",s.whatsapp);
   app.replaceChildren(el("main",{class:"trip-main"},hero(trip,journeyDays.flat()[0],count,!state.introSeen),
@@ -241,12 +239,22 @@ function dayList(day,stops,trip,editing,count) {
   const add=(after) => button(s.addBetween,()=>addPlace(day,after),"secondary add-between",
     {"data-focus":"add-"+(after ? stopKey(after) : day)});
   const route=directions(stops,{pinsOnly:true});
+  const pickup=day===1 && pickupRow(trip);
   return el("section",{class:"itinerary-day",id:`day-${day}`},
     el("header",{class:"itinerary-day-head"},el("h3",{},s.day(day)),
       trip.start_date && el("span",{class:"muted"},dateLabel(trip.start_date,day-1))),
+    pickup,
     stops.length ? stops.map((stop,i)=>[stopCard(stop,i,stops,editing,count),editing && add(stop)]) :
       [el("p",{class:"muted"},s.free),editing && add(null)],
     route && link(s.dayRoute,route,"button secondary day-route",true));
+}
+
+function pickupRow(trip) {
+  const time=pickupTime(trip.pickup_time);
+  const place=trip.pickup_place?.trim();
+  if (!time && !place) return null;
+  return el("div",{class:"pickup-row glass"},el("span",{class:"pickup-icon"},categoryIcon("drive")),
+    el("div",{},el("strong",{},"Pickup"),el("p",{},[time,place].filter(Boolean).join(" · "))));
 }
 
 function stopCard(stop,index,stops,editing,count) {
@@ -271,7 +279,9 @@ function stopCard(stop,index,stops,editing,count) {
 }
 function confirmURL() {
   const {trip} = state.snapshot;
-  const base = s.confirmText(trip.customer_name ?? "",trip.title,tripURL(state.token));
+  const pickup=[pickupTime(trip.pickup_time),trip.pickup_place?.trim()].filter(Boolean);
+  const base=[s.confirmText(trip.customer_name ?? "",trip.title,tripURL(state.token)),
+    pickup.length && `Pickup: ${pickup.join(" · ")}`].filter(Boolean).join("\n");
   if (!state.customerChanged && !state.draft.some(stop => stop.added_by === "customer" || stop.note)) return whatsapp(base);
   const plan = grouped(state.draft).map((stops,i) => `${s.day(i+1)}: ${stops.map(stop => stop.title).join(", ") || s.free}`);
   return whatsapp([base,...plan].join("\n"));

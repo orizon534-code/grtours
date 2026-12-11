@@ -1,6 +1,7 @@
 .admin-shell { --admin-dock:calc(64px + var(--safe-bottom)); min-height:var(--screen-height); min-width:0; display:grid; grid-template-rows:auto 1fr }
 .admin-header { background:var(--navy); color:white; display:flex; justify-content:space-between; align-items:center; padding:calc(8px + var(--safe-top)) calc(16px + var(--safe-right)) 8px calc(16px + var(--safe-left)); gap:8px; flex-wrap:wrap }
 .admin-header span { color:#c8dce5; font-size:.85rem }
+.notice { bottom:calc(136px + var(--safe-bottom)) }
 .admin-main { min-width:0; width:100%; max-width:1200px; margin-inline:auto; padding:clamp(14px,4vw,32px) calc(12px + var(--safe-right)) calc(var(--admin-dock) + 42px) calc(12px + var(--safe-left)) }
 .admin-nav { position:fixed; bottom:0; inset-inline:0; z-index:5; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:8px calc(10px + var(--safe-right)) calc(8px + var(--safe-bottom)) calc(10px + var(--safe-left)); background:var(--navy) }
 .nav-link { background:transparent; color:white; padding-inline:6px; font-size:.875rem }
@@ -44,14 +45,36 @@
 .editor-stop summary .no-photo { display:block; width:max-content }
 .missing-filter { display:flex; gap:8px; align-items:center; align-self:end; min-height:44px; font-size:.875rem }
 .admin-main .link-panel,.admin-main .form-panel,.photo-link-box { background:var(--glass); border-color:white; box-shadow:var(--shadow); border-radius:var(--radius) }
-.photo-field { display:grid; gap:8px; min-width:0 }
-.photo-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
-.photo-actions > button { width:100%; padding-inline:7px; font-size:.875rem }
-.photo-actions > button:nth-of-type(3) { grid-column:1/-1 }
-@media(min-width:620px) {
-  .photo-actions { grid-template-columns:repeat(3,minmax(0,1fr)) }
-  .photo-actions > button:nth-of-type(3) { grid-column:auto }
-}
+.photo-field { display:grid; gap:6px; min-width:0 }
+.photo-tile { position:relative; width:min(100%,420px); aspect-ratio:16/10; padding:0; border:2px dashed #8ba4a5; border-radius:16px; background:#f5faff; color:var(--navy); overflow:hidden }
+.place-form .photo-tile { width:min(100%,210px) }
+.photo-tile.has-photo { border:0 }
+.photo-tile img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
+.photo-menu { display:flex; flex-wrap:wrap; gap:8px; scroll-margin-bottom:74px }
+.photo-menu button,.photo-text { font-size:.875rem; padding-inline:10px }
+.photo-text { border-color:transparent; background:transparent; text-decoration:underline }
+.photo-tile-actions { gap:8px }
+.place-form { display:grid; gap:10px; min-width:0 }
+.place-form input[required] { min-height:48px }
+.stack.compact { gap:4px; min-width:0 }
+.place-category-group { min-width:0 }
+.category-heading { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap }
+.admin-chips { display:flex; gap:8px; overflow-x:auto; min-width:0; max-width:100%; padding:3px; scroll-padding-inline:3px }
+.admin-chips button { flex:none; white-space:nowrap; font-size:.8125rem; padding-inline:10px }
+.admin-chips [aria-pressed=true] { background:var(--gold); border-color:var(--navy) }
+.location-note,.duplicate-place { color:var(--ink-soft) }
+.location-note.pin-set { color:#16643b; font-weight:700 }
+.location-note:empty,.place-form > .error:empty { display:none }
+.duplicate-place { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:.8125rem }
+.optional-field summary { gap:8px; font-weight:700; list-style:none }
+.optional-field > .field { padding-bottom:6px }
+.place-save { position:sticky; z-index:2; bottom:0; padding:7px 0 0; background:#fff; border-top:1px solid var(--line) }
+.place-save button { width:100% }
+.traveler-stepper { display:grid; grid-template-columns:44px 64px 44px; align-items:center; gap:8px; max-width:100% }
+.traveler-stepper button { padding:0; font-size:1.25rem }
+.traveler-stepper input { text-align:center; appearance:textfield }
+.traveler-stepper input::-webkit-inner-spin-button { appearance:none }
+
 .starter-photos { display:grid; gap:12px; margin-top:24px }
 .starter-photos > h2,.starter-photos > p,.starter-status:empty,.free-photo-picker > p:empty { margin:0 }
 .starter-photos > p:empty,.starter-failures:empty,.starter-status:empty,.free-photo-picker > p:empty { display:none }
@@ -69,7 +92,6 @@
 .free-thumbnail { width:100%; aspect-ratio:4/3; object-fit:cover; background:var(--surf); border-radius:8px }
 .free-large-photo { width:100%; height:auto; max-height:50svh; object-fit:contain; background:var(--surf); border-radius:12px }
 .starter-failures li+li { margin-top:6px }
-@media(max-width:339px) { .photo-actions { grid-template-columns:minmax(0,1fr) } }
 .photo-link-box { display:grid; gap:8px; min-width:0; padding:12px; border:1px solid var(--line); border-radius:12px }
 .photo-link-box > button { justify-self:start }
 .admin-main :is(form,.form-grid,.editor-day,.photo-field,.trip-row,.place-row,.link-panel)>* { min-width:0 }
@@ -86,8 +108,6 @@
   .editor-stop summary > .muted { grid-column:2 }
 }
 .photo-link-box .error:empty,.photo-status:empty { display:none }
-.photo-preview:empty { display:none }
-.photo-preview img { width:160px; height:90px; object-fit:cover; border-radius:10px }
 .editor-day > button { margin-top:12px }
 .editor-stop { border-top:1px solid var(--line) }
 .editor-stop summary { display:grid; list-style:none; grid-template-columns:minmax(40px,.25fr) minmax(0,1fr) auto; gap:8px; min-height:48px; padding:8px 20px 8px 0; cursor:pointer; align-items:center; position:relative }
@@ -99,16 +119,18 @@
 .savebar { display:flex; align-items:center; justify-content:flex-end; gap:8px }
 .savebar span { flex:1 }
 @media(max-width:600px) { .savebar { flex-wrap:wrap } .savebar span:empty { display:none } }
-.place-form { display:grid; gap:15px }
-.place-form .stack { gap:6px }
-.place-form .stack > button { justify-self:start }
-.place-form small:empty,.place-form .error:empty { display:none }
-.place-form > button { width:100% }
 .editable-stop { padding-bottom:9px }
 .stop-quick-actions { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin:0 0 5px }
 .stop-quick-actions .field { font-size:.82rem }
 .stop-quick-actions :is(button,select) { font-size:.85rem; padding-inline:8px }
-.add-reusable { padding-inline:18px }
+.place-row { grid-template-columns:minmax(0,1fr) 44px; align-items:center; gap:8px; position:relative }
+.place-row.just-saved { background:#fff8e4; border-color:#e3b64e }
+.place-menu { position:relative }
+.place-menu summary,.optional-field summary { display:flex; align-items:center; min-height:44px; cursor:pointer; touch-action:manipulation }
+.place-menu summary { justify-content:center; min-width:44px; border:1px solid var(--line); border-radius:999px; font-size:1.3rem; background:white }
+.place-menu summary::-webkit-details-marker,.optional-field summary::-webkit-details-marker { display:none }
+.place-menu-actions { position:absolute; z-index:3; top:calc(100% + 4px); right:0; display:grid; gap:8px; padding:8px; min-width:110px; background:white; border:1px solid var(--line); border-radius:14px; box-shadow:var(--shadow) }
+.place-fab { position:fixed; z-index:4; right:calc(16px + var(--safe-right)); bottom:calc(76px + var(--safe-bottom)); width:54px; height:54px; font-size:1.75rem; box-shadow:var(--shadow) }
 .place-row-copy { display:grid; gap:4px }
 .place-row-copy > .no-photo { justify-self:start; margin-left:54px }
 .template { justify-content:start; text-align:left }
@@ -118,7 +140,7 @@
 @media(min-width:620px) {
   .filters,.form-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
   .form-grid .full {grid-column:1/-1}
-  .place-row {grid-template-columns:1fr auto;align-items:center}
+
 }
 @media(min-width:900px) {
   .admin-shell {grid-template-columns:185px minmax(0,1fr)}
@@ -126,7 +148,8 @@
   .admin-nav {position:sticky;top:0;bottom:auto;align-self:start;height:calc(var(--screen-height) - 60px - var(--safe-top)); overflow:auto;grid-template-columns:1fr;grid-auto-rows:min-content;padding:16px 12px}
   .admin-main {padding:32px calc(24px + var(--safe-right)) calc(32px + var(--safe-bottom)) 24px}
   .trip-row {grid-template-columns:minmax(190px,1fr) minmax(0,1.5fr)}
-  .notice {bottom:24px}
+  .notice {bottom:calc(74px + var(--safe-bottom))}
+  .place-fab {bottom:calc(20px + var(--safe-bottom))}
 }
 @media(prefers-reduced-motion:reduce) { .switch input::after {transition:none} }
 

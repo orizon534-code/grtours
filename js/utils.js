@@ -1,4 +1,4 @@
-import { CONFIG } from "../config.js";
+import { CONFIG, CONTACT_PHONE, WHATSAPP_NUMBER } from "../config.js";
 import { s } from "./strings.js";
 
 export function el(tag, attrs = {}, ...children) {
@@ -20,9 +20,9 @@ export const button = (label, click, cls = "", attrs = {}) =>
 export const link = (label, href, cls = "", external = false) =>
   el("a", { href, class: cls, target: external ? "_blank" : null, rel: external ? "noopener noreferrer" : null }, label);
 export const brand = () => link(s.brand, CONFIG.BUSINESS.mainSite, "brand");
-export const whatsapp = (message = "", phone = CONFIG.BUSINESS.whatsapp) =>
+export const whatsapp = (message = "", phone = WHATSAPP_NUMBER) =>
   `https://wa.me/${phone}${message ? "?text=" + encodeURIComponent(message) : ""}`;
-export const call = () => `tel:+91${CONFIG.BUSINESS.phone}`;
+export const call = () => `tel:${CONTACT_PHONE}`;
 export const tripURL = (token, preview = false) =>
   `${(CONFIG.PUBLIC_URL || location.origin).replace(/\/$/, "")}/t/${preview ? "?preview=1" : ""}#${encodeURIComponent(token)}`;
 export const sorted = stops => [...stops].sort((a, b) => Number(a.day) - Number(b.day) || (a.position ?? 0) - (b.position ?? 0));

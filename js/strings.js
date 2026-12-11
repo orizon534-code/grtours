@@ -14,7 +14,7 @@ export const s = {
   day: day => `Day ${day}`, dates: "Dates", days: "Days", people: "Travellers", vehicle: "Vehicle",
   pending: "To be confirmed", route: "Route overview", routeLink: "Open full route in Google Maps",
   book:"Book now", scroll:"Scroll", journey:"Your journey", dayDone:day => `Day ${day} done`,
-  driverGreeting:"Namaskara! Shall we go?", journeyEnd:"That’s your trip",
+  journeyEnd:"That’s your trip",
   planner:"Your trip planner: GR Tours & Travels, Murdeshwar", contact:"Contact GR Tours",
   shareTrip:"Share this trip", dayRoute:"Open this day’s route in Google Maps", canChange:"You can change this trip",
   addBetween:"+ Add place", retrySave:"Retry", noPhoto:"No photo", withoutPhoto:"Without photo",

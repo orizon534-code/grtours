@@ -49,13 +49,6 @@ const mapQuery = stop => hasCoords(stop) ? `${stop.lat},${stop.lng}` :
   [stop.title,stop.region,"India"].filter(Boolean).join(", ");
 export const mapsURL = stop => "https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(mapQuery(stop));
 
-function artwork(file,width,height,cls) {
-  return el("img",{src:`../assets/journey/${file}`,width,height,alt:"",decoding:"async",class:cls});
-}
-function loadedVan() {
-  return el("span",{class:"van-full"},artwork("van.webp",516,241,"van-body"),
-    artwork("wheel-r.png",68,68,"van-wheel rear"),artwork("wheel-f.png",70,70,"van-wheel front"));
-}
 function bullets(description) {
   return (description?.trim().match(/[^.!?]+(?:[.!?]+|$)/g) ?? []).map(part => part.trim()).filter(Boolean).slice(0,3);
 }
@@ -71,8 +64,9 @@ function info(stop,day,done) {
 }
 
 export function makeJourney(days, reduce) {
+  let stopNumber=0;
   const items=days.flatMap((stops,index) => (stops.length ? stops : [null])
-    .map((stop,pos) => ({stop,day:index+1,last:pos===stops.length-1})));
+    .map((stop,pos) => ({stop,day:index+1,last:pos===stops.length-1,number:stop ? ++stopNumber : 0})));
   const n=items.length;
   const heading=el("h2",{},s.journey);
   const root=el("section",{class:"journey wrap",id:"journey","aria-label":s.journey},heading);
@@ -89,42 +83,28 @@ export function makeJourney(days, reduce) {
         return;
       }
       window.scrollTo({top:track.getBoundingClientRect().top+scrollY+index*stepHeight(),behavior:"smooth"});
-      rider?.classList.remove("entering");
-      if (rider) {
-        rider.getBoundingClientRect();
-        rider.classList.add("entering");
-      }
     },"secondary",{"data-focus":`day-tab-${i+1}`});
     tabButtons.push(tab);
     return tab;
   }));
   const infoSlot=el("div",{class:"journey-info-slot"});
   const imageSlot=el("div",{class:"journey-image-slot"});
-  const markerSpace=142;
-  const markers=items.map((item,i) => {
-    const node=el("div",{class:"road-marker"},el("span",{},String(i+1)),el("small",{},item.stop?.title ?? s.free));
-    node.style.left=`${i*markerSpace}px`;
-    return node;
-  });
-  const fill=el("div",{class:"road-fill"});
-  const line=el("div",{class:"road-line"},fill);
-  line.style.width=`${n*markerSpace}px`;
-  const movingTrack=el("div",{class:"road-track"},line,markers);
-  const rider=n>1 && el("div",{class:"van entering","aria-hidden":"true"},
-    el("span",{class:"speed-lines"}),artwork("van-empty.webp",900,497,"van-empty"),
-    loadedVan());
-  const welcome=n>1 && el("div",{class:"road-driver","aria-hidden":"true"},artwork("driver.webp",308,600,"driver-icon"),el("span",{},s.driverGreeting));
-  const road=el("div",{class:"journey-road","aria-hidden":"true"},movingTrack,rider,welcome);
-  if (n===1) road.hidden=true;
-  stage.append(...[nav,infoSlot,imageSlot,road].filter(Boolean));
+  const progressLabel=el("div",{class:"journey-progress-label"});
+  const progressFill=el("span",{class:"journey-progress-fill"});
+  const progressView=(label,fill) => el("div",{class:"journey-progress"},label,
+    el("div",{class:"journey-progress-track","aria-hidden":"true"},fill));
+  const stepLabel=({day,number}) => number ? `${s.day(day)} · Stop ${number} of ${stopNumber}` : s.day(day);
+  const setProgress=(fill,value) => { fill.style.transform=`scaleX(${value})`; };
+  stage.append(...[nav,el("div",{class:"journey-info-stack"},infoSlot,progressView(progressLabel,progressFill)),
+    imageSlot].filter(Boolean));
   const track=el("div",{class:`journey-track ${n===1 ? "single-stop" : ""}`},stage);
   track.style.setProperty("--stops",n);
   const probe=el("div",{class:"journey-probe","aria-hidden":"true"});
   const measureSlot=el("div",{class:"journey-measure-cards",inert:true},
-    items.map(({stop,day,last})=>info(stop,day,last)));
+    items.map(item => el("div",{},info(item.stop,item.day,item.last),
+      progressView(el("div",{class:"journey-progress-label"},stepLabel(item)),el("span")))));
   const budget=el("div",{class:"journey-budget"});
-  const roadBudget=el("div",{class:"road-budget",hidden:n===1});
-  probe.append(measureSlot,budget,roadBudget);
+  probe.append(measureSlot,budget);
   root.append(track,probe);
 
   const flow=el("div",{class:"journey-flow",hidden:true});
@@ -136,12 +116,12 @@ export function makeJourney(days, reduce) {
 
   function buildFlow() {
     if (flowCards.length) return;
-    items.forEach(({stop,day,last},index)=>{
-      const strip=n>1 && el("div",{class:"flow-road","aria-hidden":"true"},
-        el("div",{class:"flow-van"},index ? loadedVan() : artwork("van-empty.webp",900,497,"van-empty")),
-        el("span",{class:"gold-chip"},String(index+1)));
-      const card=el("section",{class:"flow-stop glass"},
-        info(stop,day,last),media(stop,"flow-photo",index===0),strip);
+    items.forEach((item,index)=>{
+      const {stop,day,last}=item;
+      const fill=el("span",{class:"journey-progress-fill"});
+      setProgress(fill,n===1 ? 1 : index/(n-1));
+      const card=el("section",{class:"flow-stop glass"},info(stop,day,last),
+        progressView(el("div",{class:"journey-progress-label"},stepLabel(item)),fill),media(stop,"flow-photo",index===0));
       flowCards.push(card);
       flow.append(card);
     });
@@ -157,8 +137,7 @@ export function makeJourney(days, reduce) {
     const card=measureSlot.offsetHeight;
     const slots=sideBySide ? Math.max(card,120) : card+120;
     const tabs=nav ? nav.offsetHeight+8 : 0;
-    const roadHeight=n>1 ? roadBudget.offsetHeight+8 : 0;
-    const shouldFlow=slots+tabs+roadHeight+(sideBySide ? 24 : 32)>budget.offsetHeight;
+    const shouldFlow=slots+tabs+(sideBySide ? 24 : 32)>budget.offsetHeight;
     const wasFlowing=flowing;
     const changed=wasFlowing!==shouldFlow;
     const restore=engaged && n>1;
@@ -214,8 +193,7 @@ export function makeJourney(days, reduce) {
     imageSlot.append(incoming);
     infoSlot.replaceChildren(info(stop,day,last));
     if (displayed>=0) infoSlot.firstElementChild.classList.add("stop-enter");
-    markers[displayed]?.classList.remove("current");
-    markers[index]?.classList.add("current");
+    progressLabel.textContent=stepLabel(items[index]);
     if (previousDay!==day) {
       tabButtons[previousDay-1]?.removeAttribute("aria-current");
       tabButtons[day-1]?.setAttribute("aria-current","true");
@@ -231,6 +209,7 @@ export function makeJourney(days, reduce) {
   },{rootMargin:"100px"});
   observer.observe(stage);
   show(0);
+  setProgress(progressFill,n===1 ? 1 : 0);
   function update() {
     if (document.hidden || !root.isConnected) return;
     if (needsMeasure || probe.clientWidth!==layoutWidth || budget.offsetHeight!==layoutHeight) layout();
@@ -247,7 +226,8 @@ export function makeJourney(days, reduce) {
       progress=index;
       const current=flowCards[index];
       flowOffset=Math.max(0,(nav?.offsetHeight || 0)+4-current.getBoundingClientRect().top);
-      current.style.setProperty("--flow-drive",Math.min(1,flowOffset/current.offsetHeight));
+      setProgress(current.querySelector(".journey-progress-fill"),n===1 ? 1 :
+        Math.min(1,(index+Math.min(1,flowOffset/current.offsetHeight))/(n-1)));
       show(index);
       return;
     }
@@ -255,12 +235,7 @@ export function makeJourney(days, reduce) {
     progress=Math.max(0,Math.min(n-1,-bounds.top/stepHeight()));
     const index=Math.min(n-1,Math.floor(progress+.46));
     show(index);
-    movingTrack.style.transform=`translate3d(${-progress*markerSpace}px,0,0)`;
-    fill.style.transform=`scaleX(${progress/n})`;
-    rider.classList.toggle("has-passengers",progress>.55);
-    rider.classList.toggle("in-motion",Math.abs(progress-Math.round(progress))>.06);
-    welcome.style.opacity=String(Math.max(0,1-progress*3));
-    welcome.style.transform=`translateX(${Math.min(1,progress)*42}px)`;
+    setProgress(progressFill,progress/(n-1));
     if (preloaded!==index) {
       const source=customerPhoto(items[index+1]?.stop?.image_url);
       cachedPhoto=source ? new Image() : null;

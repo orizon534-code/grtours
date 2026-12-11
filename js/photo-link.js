@@ -68,14 +68,14 @@ export async function uploadRemotePhoto(file, upload) {
   }
 }
 
-export function photoLink(upload, onSaved, setPending) {
+export function photoLink(upload, onSaved, setPending, {label=s.pastePhotoLink,storedPath}={}) {
   const input = el("input",{type:"text",autocomplete:"off",inputmode:"url",spellcheck:"false"});
   const error = el("small",{class:"error",role:"status","aria-live":"polite"});
   let pending = false;
   const use = button(s.usePhotoLink,apply,"primary");
   const box = el("div",{class:"photo-link-box",hidden:true},
     field(s.photoLink,input),el("small",{class:"muted"},s.photoLinkHelp),use,error);
-  const toggle = button(s.pastePhotoLink,() => {
+  const toggle = button(label,() => {
     box.hidden = !box.hidden;
     toggle.setAttribute("aria-expanded",String(!box.hidden));
     if (!box.hidden) input.focus();
@@ -92,11 +92,8 @@ export function photoLink(upload, onSaved, setPending) {
     setPending(true);
     error.textContent = "";
     try {
-      let file;
-      try { file = await fetchPhoto(input.value); }
-      catch (failure) { error.textContent = failure.message; return; }
-      let saved;
-      try { saved = await uploadRemotePhoto(file,upload); }
+      let saved=storedPath?.(input.value);
+      try { if (!saved) saved = await uploadRemotePhoto(await fetchPhoto(input.value),upload); }
       catch (failure) {
         error.textContent = failure.message;
         return;
