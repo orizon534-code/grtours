@@ -21,6 +21,7 @@ const edited = trip => Boolean(trip.last_customer_edit_at && +new Date(trip.last
 const time = value => value ? new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeStyle:"short"}).format(new Date(value)) : s.never;
 const input = (value,change,attrs = {}) => el("input",{value,oninput:event => change(event.target.value),...attrs});
 const textarea = (value,change) => el("textarea",{rows:3,oninput:event => change(event.target.value)},value ?? "");
+const normalizePlaceName = value => value.trim().replace(/[.\s]+$/u,"");
 const defaultTrip = () => ({title:"",customer_name:"",customer_phone:"",start_date:null,travelers:1,
   vehicle:VEHICLES[0],welcome_note:"",cover_image:null,allow_customer_edit:false,is_active:true});
 let verified = false, trips = [], places = [], editor, route = "", routeEpoch = 0, unsubscribe;
@@ -743,10 +744,10 @@ function placeForm(current,onSaved) {
   name.addEventListener("input",syncSave);
 
   function syncSave() {
-    save.disabled=!name.value.trim() || saving || photoBusy;
+    const needle=normalizePlaceName(name.value).toLowerCase();
+    save.disabled=!needle || saving || photoBusy;
     modal.querySelector(".sheet-head button").disabled=saving || photoBusy;
-    const needle=name.value.trim().toLowerCase();
-    const existing=needle && places.find(place => place.id!==value.id && place.name.trim().toLowerCase()===needle);
+    const existing=needle && places.find(place => place.id!==value.id && normalizePlaceName(place.name).toLowerCase()===needle);
     duplicate.hidden=!existing;
     if (existing) duplicate.replaceChildren("A place with this name already exists",
       button("Open place",() => { if (saving || photoBusy) return; modal.close(); placeForm(existing,onSaved); },"secondary"));
@@ -760,9 +761,10 @@ function placeForm(current,onSaved) {
   }
   async function submit(event) {
     event.preventDefault();
-    if (busy || saving || photoBusy || pendingUploads || !name.value.trim()) return;
+    const placeName=normalizePlaceName(name.value);
+    if (busy || saving || photoBusy || pendingUploads || !placeName) return;
     const location=checkCoordinates();
-    const details={...value,name:name.value.trim(),category:selectedCategory,
+    const details={...value,name:placeName,category:selectedCategory,
       region:(selectedRegion==="Other" ? region.value.trim() : selectedRegion) || null,
       description:description.value.trim(),lat:location?.lat ?? null,lng:location?.lng ?? null,image_url:uploaded};
     const controls=[...form.querySelectorAll("input,textarea,button")].filter(control => !control.disabled);

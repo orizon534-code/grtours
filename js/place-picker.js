@@ -20,7 +20,7 @@ export function matchesPlace(place,query,code) {
     [place.name,place.region,category.label].some(value => value?.toLowerCase().includes(query));
 }
 
-export function placeIdentity(place,source=imageURL) {
+export function placeIdentity(place,source=imageURL,addedLabel) {
   const thumb=el("span",{class:"place-thumb","aria-hidden":"true"},categoryIcon(place.category));
   if (source(place.image_url)) {
     const picture=photo(source(place.image_url),"",96,96);
@@ -29,7 +29,7 @@ export function placeIdentity(place,source=imageURL) {
   }
   return el("div",{class:"place-identity"},thumb,el("div",{class:"place-copy"},
     el("strong",{},place.name),el("small",{class:"muted"},categoryLabel(place.category),
-      place.region && el("span",{},place.region))));
+      addedLabel,place.region && el("span",{},place.region))));
 }
 
 export function openPlacePicker({title,getPlaces,add,remove,create,source,newPlace,customStop}) {
@@ -54,28 +54,45 @@ export function openPlacePicker({title,getPlaces,add,remove,create,source,newPla
     const handle=add(place);
     if (!handle) return;
     added.set(key,handle);
-    draw();
+  }
+
+  function updateCount() {
+    counter.textContent=`${added.size} added`;
+  }
+
+  function renderRow(place) {
+    const key=place.id ?? place.name;
+    const addedLabel=el("span",{class:"picker-added-label"},"✓ Added");
+    const control=button("+ Add",toggle,"primary picker-add");
+    const row=el("div",{class:"picker-row"},placeIdentity(place,source,addedLabel),control);
+    sync();
+    return row;
+
+    function sync() {
+      const selected=added.has(key);
+      row.classList.toggle("picker-row-added",selected);
+      addedLabel.hidden=!selected;
+      control.textContent=selected ? s.remove : "+ Add";
+      control.setAttribute("aria-pressed",String(selected));
+      control.setAttribute("aria-label",`${selected ? s.remove : "Add"} ${place.name}`);
+    }
+
+    function toggle() {
+      if (added.has(key)) {
+        remove(added.get(key));
+        added.delete(key);
+      } else record(place);
+      sync();
+      updateCount();
+    }
   }
   function draw() {
     const name=query.value.trim();
     const places=new Map(getPlaces().map(place => [place.id ?? place.name,place]));
     for (const [key,place] of customPlaces) if (!places.has(key)) places.set(key,place);
     const matches=[...places.values()].filter(place => matchesPlace(place,name.toLowerCase(),filter));
-    counter.textContent=`${added.size} added`;
-    results.replaceChildren(...matches.map(place => {
-      const key=place.id ?? place.name;
-      const handle=added.get(key);
-      const control=handle
-        ? el("div",{class:"picker-added-actions"},el("span",{class:"picker-added","aria-disabled":"true"},"Added ✓"),
-            button(s.remove,() => {
-              if (added.get(key)!==handle) return;
-              remove(handle);
-              added.delete(key);
-              draw();
-            },"secondary destructive"))
-        : button("+ Add",() => record(place),"primary picker-add");
-      return el("div",{class:`picker-row${handle ? " picker-row-added" : ""}`},placeIdentity(place,source),control);
-    }));
+    updateCount();
+    results.replaceChildren(...matches.map(renderRow));
     if (!matches.length) {
       results.append(el("p",{class:"muted"},s.noPlaces));
       if (name && create) results.append(button(`Add "${name}" as a new place`,async event => {
@@ -89,6 +106,7 @@ export function openPlacePicker({title,getPlaces,add,remove,create,source,newPla
             if (!matchesPlace(place,name.toLowerCase(),filter)) chips.firstElementChild.click();
             customPlaces.set(place.id ?? place.name,place);
             record(place);
+            draw();
           }
         } catch { notify(s.viewError); }
         finally { creating=false; control.disabled=false; }
