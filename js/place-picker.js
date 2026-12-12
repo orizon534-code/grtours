@@ -32,9 +32,9 @@ export function placeIdentity(place,source=imageURL) {
       place.region && el("span",{},place.region))));
 }
 
-export function openPlacePicker({title,getPlaces,add,create,source,newPlace,customStop}) {
-  let filter="", count=0, creating=false;
-  const added=new Set();
+export function openPlacePicker({title,getPlaces,add,remove,create,source,newPlace,customStop}) {
+  let filter="", creating=false;
+  const added=new Map(), customPlaces=new Map();
   const query=el("input",{type:"search",maxlength:120,oninput:draw});
   const counter=el("span",{role:"status",class:"picker-count"},"0 added");
   const results=el("div",{class:"picker-results"});
@@ -48,19 +48,33 @@ export function openPlacePicker({title,getPlaces,add,create,source,newPlace,cust
   draw();
   return modal;
 
-  function record(place,control) {
-    if (!add(place)) return;
-    added.add(place.id ?? place.name);
-    counter.textContent=`${++count} added`;
-    if (control) control.textContent="Added ✓";
+  function record(place) {
+    const key=place.id ?? place.name;
+    if (added.has(key)) return;
+    const handle=add(place);
+    if (!handle) return;
+    added.set(key,handle);
+    draw();
   }
   function draw() {
     const name=query.value.trim();
-    const matches=getPlaces().filter(place => matchesPlace(place,name.toLowerCase(),filter));
+    const places=new Map(getPlaces().map(place => [place.id ?? place.name,place]));
+    for (const [key,place] of customPlaces) if (!places.has(key)) places.set(key,place);
+    const matches=[...places.values()].filter(place => matchesPlace(place,name.toLowerCase(),filter));
+    counter.textContent=`${added.size} added`;
     results.replaceChildren(...matches.map(place => {
       const key=place.id ?? place.name;
-      const control=button(added.has(key) ? "Added ✓" : "+ Add",() => record(place,control),"primary picker-add");
-      return el("div",{class:"picker-row"},placeIdentity(place,source),control);
+      const handle=added.get(key);
+      const control=handle
+        ? el("div",{class:"picker-added-actions"},el("span",{class:"picker-added","aria-disabled":"true"},"Added ✓"),
+            button(s.remove,() => {
+              if (added.get(key)!==handle) return;
+              remove(handle);
+              added.delete(key);
+              draw();
+            },"secondary destructive"))
+        : button("+ Add",() => record(place),"primary picker-add");
+      return el("div",{class:`picker-row${handle ? " picker-row-added" : ""}`},placeIdentity(place,source),control);
     }));
     if (!matches.length) {
       results.append(el("p",{class:"muted"},s.noPlaces));
@@ -71,8 +85,11 @@ export function openPlacePicker({title,getPlaces,add,create,source,newPlace,cust
         control.disabled=true;
         try {
           const place=await create(name);
-          if (place) record(place);
-          if (modal.open) draw();
+          if (place && modal.open) {
+            if (!matchesPlace(place,name.toLowerCase(),filter)) chips.firstElementChild.click();
+            customPlaces.set(place.id ?? place.name,place);
+            record(place);
+          }
         } catch { notify(s.viewError); }
         finally { creating=false; control.disabled=false; }
       },"primary picker-create"));

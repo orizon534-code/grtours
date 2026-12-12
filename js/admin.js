@@ -2,6 +2,8 @@ import * as api from "./api.js";
 import { CONFIG } from "../config.js";
 import { photoTile } from "./admin-photo.js";
 import { starterPhotoCard } from "./free-photos.js";
+import { pickupTime } from "./pickup.js";
+import { isStay, stayPlace, stayHotel, stayCheckIn, insertBeforeStay } from "./stay.js";
 import { readCoordinates } from "./place-helpers.js";
 import { s, VEHICLES } from "./strings.js";
 import { categories, categoryInfo, categoryLabel, categorySelect } from "./categories.js";
@@ -27,6 +29,7 @@ const switchesInFlight = new Set();
 let starterView, highlightedPlace;
 const regions=["Uttara Kannada","Udupi","Dakshina Kannada","Shivamogga","Chikkamagaluru","Hassan","Goa"];
 const pickupPlaces=["Murdeshwar","Bhatkal","Udupi","Kundapura","Mangaluru Airport","Mangaluru Railway Station","Goa Airport","Hubballi Airport"];
+const stayPlaces=["Murdeshwar","Gokarna","Honnavar","Kumta","Udupi","Kollur","Kundapura","Mangaluru","Dharmasthala","Kukke Subramanya","Sringeri","Horanadu","Sakleshpur","Sirsi"];
 const photoPending = pending => { pendingUploads += pending ? 1 : -1; };
 function ownPhotoPath(value) {
   const source = imageURL(value);
@@ -159,7 +162,7 @@ function tripRow(trip) {
     el("div",{class:"trip-summary"},button(trip.customer_name || trip.title,() => navigate("trip/"+trip.id),"row-title"),
       trip.customer_name && el("p",{},trip.title),
       el("p",{class:"row-meta muted"},[dateLabel(trip.start_date) || s.pending,`${s.views} ${trip.views ?? 0}`,
-        `${s.lastOpened} ${time(trip.last_viewed_at)}`].join(" ┬╖ ")),
+        `${s.lastOpened} ${time(trip.last_viewed_at)}`].join(" · ")),
       edited(trip) && el("span",{class:"badge"},s.changed)),
     el("div",{class:"row-tools"},switches(trip),
       el("div",{class:"actions"},
@@ -338,6 +341,7 @@ function photoField(label,current,onChange,placeName,allowStoredPath=true) {
 }
 function editDay(day) {
   const stops = editor.stops.filter(stop => Number(stop.day) === day);
+  const stay=stops.find(isStay);
   return el("section",{class:"form-panel editor-day"},
     el("div",{class:"page-heading"},el("h2",{},s.day(day)),editor.days > 1 &&
       button(s.removeDay,async () => {
@@ -349,13 +353,46 @@ function editDay(day) {
         renderEditor();
       },"secondary destructive")),
     stops.length ? stops.map((stop,i) => editStop(stop,stops,i)) : el("p",{class:"muted"},s.free),
-    button("+ Add stop",() => choosePlace(day),"secondary"));
+    el("div",{class:"actions day-add-actions"},button("+ Add stop",() => choosePlace(day),"secondary"),
+      button(stay ? "Edit stay" : "+ Add stay",() => editStay(day,stay),"secondary")));
 }
+function editStay(day,stay) {
+  const model=editor;
+  const place=el("input",{value:stayPlace(stay) || model.trip.pickup_place || "",required:true,maxlength:115,autofocus:true});
+  const hotel=el("input",{value:stayHotel(stay),maxlength:1493});
+  const checkIn=el("input",{type:"time",step:900,value:stayCheckIn(stay)});
+  const suggestions=optionChips(textChips(stayPlaces),place.value,value => { place.value=value; },"Stay suggestions");
+  place.addEventListener("input",() => {
+    for (const chip of suggestions.children) chip.setAttribute("aria-pressed",String(chip.textContent===place.value));
+  });
+  const form=el("form",{class:"place-form",onsubmit:event => {
+    event.preventDefault();
+    if (editor!==model || !place.value.trim()) return;
+    if (!stay && model.stops.some(stop => stop.day===day && isStay(stop))) return;
+    if (!stay && model.stops.length>=80) { notify(s.limit); return; }
+    const stop=stay ?? {};
+    const hotelName=hotel.value.trim();
+    const checkInLabel=pickupTime(checkIn.value);
+    Object.assign(stop,{day,title:`${place.value.trim()} stay`,category:"stay",
+      description:hotelName ? `Hotel: ${hotelName}` : "",time_label:checkInLabel ? `Check-in ${checkInLabel}` : "",
+      image_url:null,lat:null,lng:null,added_by:"admin"});
+    if (stay) model.stops.splice(model.stops.indexOf(stay),1);
+    model.stops.push(stop);
+    modal.close();
+    mark();
+    renderEditor();
+  }},field("Stay in",place),suggestions,field("Hotel name",hotel),field("Check-in time",checkIn),
+    el("div",{class:"actions"},el("button",{class:"primary",type:"submit"},"Save stay"),
+      stay && button("Remove stay",() => { modal.close(); removeEditorStop(stay); },"secondary destructive")));
+  const modal=sheet(stay ? "Edit stay" : "Add stay",form);
+  modal.classList.add("place-sheet");
+}
+
 function editStop(stop,stops,index) {
   const update = (key,value) => { stop[key]=value; mark(); };
   const details = el("details",{class:"editor-stop",open:editor.open.has(stop)});
   const summary = el("summary",{},
-    el("span",{class:"time"},stop.time_label || "ΓÇö"),
+    el("span",{class:"time"},stop.time_label || "—"),
     el("strong",{},stop.title || s.customStop),el("span",{class:"muted"},categoryLabel(stop.category),
       el("small",{class:"no-photo",hidden:Boolean(imageURL(stop.image_url))},s.noPhoto)));
   details.append(summary);
@@ -369,13 +406,35 @@ function editStop(stop,stops,index) {
     button(s.up,() => reorder(stops[index-1]),"secondary",{disabled:index === 0}),
     button(s.down,() => reorder(stops[index+1]),"secondary",{disabled:index === stops.length-1}),
     field(s.moveDay,select(String(stop.day),Array.from({length:editor.days},(_,i) => [String(i+1),s.day(i+1)]),
-      {onchange:event => {update("day",Number(event.target.value));renderEditor();}})),
+      {onchange:event => {
+        const day=Number(event.target.value);
+        if (day===stop.day) return;
+        if (isStay(stop) && editor.stops.some(item => item.day===day && isStay(item))) {
+          event.target.value=String(stop.day);
+          notify("This day already has a stay.");
+          return;
+        }
+        editor.stops.splice(editor.stops.indexOf(stop),1);
+        update("day",day);
+        insertBeforeStay(editor.stops,stop);
+        renderEditor();
+      }})),
     button(s.remove,() => removeEditorStop(stop),"secondary destructive"));
   details.append(el("div",{class:"form-grid stop-form"},
     field(s.stopTitle,input(stop.title,value => {update("title",value);summary.children[1].textContent=value || s.customStop;},{required:true,maxlength:120,oninvalid:() => {details.open=true;}})),
-    field(s.time,input(stop.time_label,value => {update("time_label",value);summary.children[0].textContent=value || "ΓÇö";},{maxlength:60})),
+    field(s.time,input(stop.time_label,value => {update("time_label",value);summary.children[0].textContent=value || "—";},{maxlength:60})),
     field(s.category,categorySelect(stop.category,{onchange:event => {
-      update("category",event.target.value); summary.querySelector(".category-label").replaceWith(categoryLabel(stop.category));
+      if (event.target.value==="stay" && editor.stops.some(item => item!==stop && item.day===stop.day && isStay(item))) {
+        event.target.value=stop.category;
+        notify("This day already has a stay.");
+        return;
+      }
+      update("category",event.target.value);
+      if (isStay(stop)) {
+        editor.stops.splice(editor.stops.indexOf(stop),1);
+        editor.stops.push(stop);
+        renderEditor();
+      } else summary.querySelector(".category-label").replaceWith(categoryLabel(stop.category));
     }})),
     field(s.description,textarea(stop.description,value => update("description",value)),"full"),
     coordinate(s.latitude,"lat",stop,update,90),coordinate(s.longitude,"lng",stop,update,180),
@@ -392,6 +451,7 @@ function coordinate(label,key,row,update,max) {
 function removeEditorStop(stop) {
   const model=editor;
   const index=model.stops.indexOf(stop);
+  if (index<0) return;
   const wasOpen=model.open.delete(stop);
   model.stops.splice(index,1);
   mark();
@@ -399,6 +459,7 @@ function removeEditorStop(stop) {
   const expires=Date.now()+5000;
   notify("Stop removed",button(s.undo,() => {
     if (editor!==model || Date.now()>expires || model.stops.includes(stop)) return;
+    if (isStay(stop) && model.stops.some(item => item.day===stop.day && isStay(item))) return;
     model.stops.splice(index,0,stop);
     if (wasOpen) model.open.add(stop);
     mark();
@@ -409,7 +470,7 @@ function removeEditorStop(stop) {
 function choosePlace(day) {
   const model=editor;
   if (model.stops.length >= 80) { notify(s.limit); return; }
-  openPlacePicker({title:"+ Add stop",getPlaces:() => places,add:insert,
+  openPlacePicker({title:"+ Add stop",getPlaces:() => places,add:insert,remove,
     newPlace:() => placeForm(null,insert),customStop:() => insert(),
     async create(name) {
       if (model.stops.length >= 80) { notify(s.limit); return null; }
@@ -424,11 +485,24 @@ function choosePlace(day) {
     if (model.stops.length >= 80) { notify(s.limit); return false; }
     const stop={day,title:place?.name ?? "",category:categoryInfo(place?.category).code,description:place?.description ?? "",
       time_label:"",image_url:ownPhotoPath(place?.image_url) || null,lat:place?.lat ?? null,lng:place?.lng ?? null,note:"",added_by:"admin"};
-    model.stops.push(stop);
+    if (isStay(stop) && model.stops.some(item => item.day===day && isStay(item))) {
+      notify("This day already has a stay.");
+      return null;
+    }
+    insertBeforeStay(model.stops,stop);
     if (!place) model.open.add(stop);
     mark();
     renderEditor();
-    return true;
+    return stop;
+  }
+  function remove(stop) {
+    if (editor!==model) return;
+    const index=model.stops.indexOf(stop);
+    if (index<0) return;
+    model.stops.splice(index,1);
+    model.open.delete(stop);
+    mark();
+    renderEditor();
   }
 }
 async function saveEditor(event) {

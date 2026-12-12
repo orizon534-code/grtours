@@ -58,6 +58,15 @@ textarea { resize:vertical }
 .place-thumb { position:relative; display:grid; place-items:center; width:44px; height:44px; border-radius:8px; background:var(--surf); color:var(--palm); overflow:hidden }
 .place-thumb img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
 .picker-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center; border:1px solid var(--line); border-radius:12px; padding:8px }
+.picker-added-actions { display:flex; flex-wrap:nowrap; gap:8px; align-items:center; }
+.picker-added-actions button,.picker-added { font-size:.8125rem; white-space:nowrap; }
+.picker-added { display:inline-flex; align-items:center; justify-content:center; min-height:44px; min-width:44px;
+  padding:4px 8px; border-radius:999px; background:#e0f3e8; color:#19593c; font-weight:700; }
+.picker-added-actions .destructive { color:var(--alert); }
+@media(max-width:420px) {
+  .picker-row-added { grid-template-columns:minmax(0,1fr); }
+  .picker-added-actions { justify-content:flex-end; }
+}
 .picker-add { min-width:72px; font-size:.875rem; padding-inline:10px }
 .muted { color:var(--ink-soft) }
 .stack { display:grid; gap:12px }

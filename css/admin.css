@@ -119,6 +119,7 @@
 .savebar { display:flex; align-items:center; justify-content:flex-end; gap:8px }
 .savebar span { flex:1 }
 @media(max-width:600px) { .savebar { flex-wrap:wrap } .savebar span:empty { display:none } }
+.day-add-actions { margin-top:12px }
 .editable-stop { padding-bottom:9px }
 .stop-quick-actions { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin:0 0 5px }
 .stop-quick-actions .field { font-size:.82rem }

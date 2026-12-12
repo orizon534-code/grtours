@@ -5,6 +5,7 @@ import { el, button, link, whatsapp, call, tripURL, sorted, grouped, dateLabel,
   message, setup, notify, sheet, field, select, photo, hasCoords } from "./utils.js";
 import { svg } from "./scenes.js";
 import { categoryIcon, categoryInfo, categoryLabel } from "./categories.js";
+import { isStay, stayHotel, stayPlace, insertBeforeStay } from "./stay.js";
 import { pickupTime } from "./pickup.js";
 import { openPlacePicker } from "./place-picker.js";
 import { kannadaName } from "./kn-names.js";
@@ -307,6 +308,9 @@ function pickupRow(trip) {
 
 function stopCard(stop,index,stops,editing,count) {
   const key=stopKey(stop);
+  const stay=isStay(stop);
+  const hotel=stay && stayHotel(stop);
+  const hotelMap=hotel && `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([hotel,stayPlace(stop)].filter(Boolean).join(", "))}`;
   const photoStop=decorate(stop,state.snapshot.places);
   const source=customerPhoto(photoStop.image_url);
   const icon=el("span",{class:"stop-icon","aria-hidden":"true"},categoryIcon(stop.category));
@@ -323,14 +327,14 @@ function stopCard(stop,index,stops,editing,count) {
   return el("article",{class:"itinerary-stop",id:"stop-"+key},image,summary,
     stop.description && el("p",{},stop.description),
     stop.note && !editing && el("p",{class:"stop-note"},s.yourNote(stop.note)),
-    link(s.maps,mapsURL(photoStop),"button secondary",true),
+    (!stay || hotelMap) && link(s.maps,stay ? hotelMap : mapsURL(photoStop),"button secondary",true),
     editing && el("div",{class:"stop-edit"},
-      el("div",{class:"actions"},
-        button(s.up,()=>move(stop,stops[index-1]),"secondary",{disabled:index===0,"data-focus":"up-"+key}),
-        button(s.down,()=>move(stop,stops[index+1]),"secondary",{disabled:index===stops.length-1,"data-focus":"down-"+key}),
+      !stay && el("div",{class:"actions"},
+        button(s.up,()=>move(stop,stops[index-1]),"secondary",{disabled:index===0 || isStay(stops[index-1]),"data-focus":"up-"+key}),
+        button(s.down,()=>move(stop,stops[index+1]),"secondary",{disabled:index===stops.length-1 || isStay(stops[index+1]),"data-focus":"down-"+key}),
         button(s.remove,()=>remove(stop),"secondary remove",{"data-focus":"remove-"+key})),
-      count>1 && field(s.moveDay,select(String(stop.day),Array.from({length:count},(_,i)=>[String(i+1),s.day(i+1)]),
-        {onchange:event=>{stop.day=Number(event.target.value);change(true);}})),
+      !stay && count>1 && field(s.moveDay,select(String(stop.day),Array.from({length:count},(_,i)=>[String(i+1),s.day(i+1)]),
+        {onchange:event=>moveToDay(stop,Number(event.target.value))})),
       field(s.addNote,el("textarea",{maxlength:400,rows:2,"data-focus":"note-"+key,
         oninput:event=>{stop.note=event.target.value;change();}},stop.note || ""))));
 }
@@ -359,12 +363,20 @@ function change(rerender = false) {
   queueSave();
 }
 function move(stop,neighbor) {
-  if (!neighbor) return;
+  if (!neighbor || isStay(neighbor) || isStay(stop)) return;
   const i = state.draft.indexOf(stop), j = state.draft.indexOf(neighbor);
   [state.draft[i],state.draft[j]] = [state.draft[j],state.draft[i]];
   change(true);
 }
+function moveToDay(stop,day) {
+  if (isStay(stop) || stop.day===day) return;
+  state.draft.splice(state.draft.indexOf(stop),1);
+  stop.day=day;
+  insertBeforeStay(state.draft,stop);
+  change(true);
+}
 function remove(stop) {
+  if (isStay(stop)) return;
   clearTimeout(undoTimer);
   const index = state.draft.indexOf(stop);
   undoItem = {stop,index};
@@ -383,18 +395,29 @@ function remove(stop) {
 function addPlace(day,after) {
   const request=state;
   if (request.draft.length >= 80) { notify(s.limit); return; }
-  const picker=openPlacePicker({title:s.addPlace,getPlaces:() => request.snapshot.places,
-    source:customerPhoto,add,create:name => ({name,category:"town"})});
-  let anchor=after;
+  const picker=openPlacePicker({title:s.addPlace,getPlaces:() => request.snapshot.places.filter(place => !isStay(place)),
+    source:customerPhoto,add,remove,create:name => ({name,category:"town"})});
+  const inserted=[];
   function add(place) {
     if (state!==request || !request.editing) { picker.close(); return false; }
     if (request.draft.length >= 80) { notify(s.limit); return false; }
+    if (isStay(place)) return null;
+    const anchor=inserted.at(-1) ?? after;
     const index=anchor && request.draft.includes(anchor) ? request.draft.indexOf(anchor)+1 : request.draft.length;
-    anchor={localKey:crypto.randomUUID(),day,title:place.name,category:categoryInfo(place.category).code,
+    const stop={localKey:crypto.randomUUID(),day,title:place.name,category:categoryInfo(place.category).code,
       description:place.description ?? "",lat:place.lat ?? null,lng:place.lng ?? null,note:"",added_by:"customer"};
-    request.draft.splice(index,0,anchor);
+    insertBeforeStay(request.draft,stop,index);
+    inserted.push(stop);
     change(true);
-    return true;
+    return stop;
+  }
+  function remove(stop) {
+    if (state!==request || !request.editing) return;
+    const index=request.draft.indexOf(stop);
+    if (index<0) return;
+    request.draft.splice(index,1);
+    inserted.splice(inserted.indexOf(stop),1);
+    change(true);
   }
 }
 function updateStatus() {
