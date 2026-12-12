@@ -2,19 +2,20 @@ import * as api from "./customer-api.js";
 import { CONFIG, CONTACT_PHONE_DISPLAY } from "../config.js";
 import { s } from "./strings.js";
 import { el, button, link, whatsapp, call, tripURL, sorted, grouped, dateLabel,
-  message, setup, notify, sheet, field, select, hasCoords } from "./utils.js";
+  message, setup, notify, sheet, field, select, photo, hasCoords } from "./utils.js";
 import { svg } from "./scenes.js";
 import { categoryIcon, categoryInfo, categoryLabel } from "./categories.js";
 import { pickupTime } from "./pickup.js";
 import { openPlacePicker } from "./place-picker.js";
-import { customerPhoto, media, makeJourney, mapsURL, directions } from "./journey.js";
+import { kannadaName } from "./kn-names.js";
+import { customerPhoto, mapsURL, directions } from "./journey.js";
 
 const app = document.getElementById("app");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const preview = new URLSearchParams(location.search).get("preview") === "1";
 const tracked = new Set();
-let state, pollTimer, saveTimer, frame, journey;
-let revealObserver;
+let state, pollTimer, saveTimer;
+let revealObserver, dayObserver, tabsResize;
 let undoItem, undoTimer;
 
 function currentToken() {
@@ -29,12 +30,13 @@ function normalize(result) {
   return {...result,stops:sorted(result.stops ?? []),places:result.places ?? []};
 }
 function cleanPage() {
-  journey?.dispose?.();
-  journey=null;
   revealObserver?.disconnect();
+  dayObserver?.disconnect();
+  tabsResize?.disconnect();
 }
 function inactive() {
   cleanPage();
+  app.classList.remove("trip-open");
   app.replaceChildren(message(s.unavailable,s.unavailableText,link(s.whatsapp,whatsapp(),"button primary",true)));
 }
 async function openTrip() {
@@ -44,7 +46,7 @@ async function openTrip() {
   undoItem = null;
   notify("");
   cleanPage();
-  const request = {token:currentToken(), snapshot:null, draft:[], editing:false, revision:0, persisted:0, failures:0, introSeen:false};
+  const request = {token:currentToken(), snapshot:null, draft:[], editing:false, revision:0, persisted:0, failures:0, revealed:new Set(), activeDay:1};
   state = request;
   if (!request.token) { inactive(); return; }
   loading();
@@ -125,7 +127,7 @@ function chat(label=s.whatsapp,cls="button whatsapp") {
   return anchor;
 }
 
-function hero(trip, first, days, animate) {
+function hero(trip, first, days) {
   const time=pickupTime(trip.pickup_time);
   const pickup=trip.pickup_place?.trim();
   const facts=[time ? `Pickup ${time}` : pickup && "Pickup",pickup,s.duration(days),trip.vehicle].filter(Boolean);
@@ -137,24 +139,30 @@ function hero(trip, first, days, animate) {
     boundary>0 ? [title.slice(0,boundary)," ",el("strong",{},title.slice(boundary+1))] : el("strong",{},title);
   const logo=el("a",{class:"trip-logo",href:CONFIG.BUSINESS.mainSite,"aria-label":s.brand},
     el("span",{class:"gr-wordmark","aria-hidden":"true"},"G",el("i",{},"R")),el("span",{},"Tours & Travels"));
-  const backdrop=media(first,"hero-photo",true,true);
-  const artwork=el("div",{class:"hero-art","aria-hidden":"true"},
-    el("span",{class:"hero-cloud cloud-left"}),el("span",{class:"hero-cloud cloud-right"}));
-  return el("section",{class:"trip-hero"},
-    backdrop,
-    el("header",{class:"glass pill-header"},logo,chat(s.book,"button secondary")),
-    artwork,
-    el("div",{class:`hero-content wrap ${animate ? "hero-enter" : ""}`},
-      el("div",{class:"hero-card glass"},el("p",{class:"greeting"},s.hello(trip.customer_name)),
-        el("h1",{},headline),
-        el("p",{class:"hero-facts"},facts.join(" · ")),
-        trip.welcome_note && el("p",{class:"welcome"},trip.welcome_note),chat()),
-      button([s.scroll," ↓"],() => jump(document.getElementById("journey") ?? document.getElementById("itinerary")),"scroll-hint")));
+  const sources=[...new Set([customerPhoto(trip.cover_image),customerPhoto(first?.image_url)].filter(Boolean))];
+  const hero=el("section",{class:"trip-hero"},
+    el("header",{class:"pill-header wrap"},logo,chat(s.book,"button secondary")),
+    el("div",{class:"hero-content wrap"},el("div",{class:"hero-card glass"},el("p",{class:"greeting"},s.hello(trip.customer_name)),
+      el("h1",{},headline),el("p",{class:"hero-facts"},facts.join(" · ")),
+      trip.welcome_note && el("p",{class:"welcome"},trip.welcome_note),chat())));
+  if (sources.length) {
+    const image=photo(sources[0],"",1200,750,true);
+    image.className="hero-photo";
+    image.setAttribute("fetchpriority","high");
+    image.addEventListener("error",() => {
+      sources.shift();
+      if (sources.length) image.src=sources[0];
+      else { image.remove(); hero.classList.remove("hero-with-photo"); }
+    });
+    hero.prepend(image);
+    hero.classList.add("hero-with-photo");
+  }
+  return hero;
 }
 
 function stopKey(stop) { return stop.localKey ?? stop.id; }
 function jump(target) {
-  target?.scrollIntoView({block:"start",behavior:motion.matches ? "instant" : "smooth"});
+  target?.scrollIntoView({block:"start",behavior:motion.matches ? "auto" : "smooth"});
 }
 
 function decorate(stop,places) {
@@ -165,9 +173,7 @@ function decorate(stop,places) {
 }
 
 function render({first=false}={}) {
-  const y=scrollY;
-  const oldItinerary=document.getElementById("itinerary");
-  const itineraryTop=oldItinerary?.getBoundingClientRect().top;
+  const previousScroll=app.querySelector(".trip-scroll")?.scrollTop ?? 0;
   const previousFocus=document.activeElement?.dataset.focus;
   const selection=previousFocus && document.activeElement instanceof HTMLTextAreaElement ?
     [document.activeElement.selectionStart,document.activeElement.selectionEnd] : null;
@@ -176,19 +182,17 @@ function render({first=false}={}) {
   const days=grouped(draft);
   const count=Math.max(days.length,editing ? state.visibleDays ?? 1 : 1);
   const ordered=days.flat();
-  const journeyDays=days.map(stops=>stops.map(stop=>decorate(stop,snapshot.places)));
   cleanPage();
-  journey=makeJourney(journeyDays,motion.matches);
   const status=el("div",{id:"save-status",class:"save-status",role:"status","aria-live":"polite"});
   const banner=editing && el("div",{class:"edit-banner glass"},el("strong",{},s.canChange),
-    button(s.viewPlan,()=>{state.editing=false;render();},"secondary"));
+    button(s.viewPlan,()=>{state.editing=false;render();},"secondary"),status);
+  const daySections=Array.from({length:count},(_,i)=>dayList(i+1,days[i] ?? [],trip,editing,count));
+  const dayTabs=count>1 && el("nav",{class:"day-tabs","aria-label":s.days},daySections.map((day,i)=>
+    button(s.day(i+1),()=>jump(day),"secondary",{"aria-controls":day.id})));
   const itinerary=el("section",{class:"itinerary wrap",id:"itinerary"},
     el("div",{class:"itinerary-heading"},el("h2",{},s.itinerary),trip.can_edit && !editing &&
       button(s.customize,toggleEdit,"secondary",{"data-focus":"itinerary-edit"})),
-    banner,status,Array.from({length:count},(_,i)=>dayList(i+1,days[i] ?? [],trip,editing,count)),
-    ordered.length && link(s.routeLink,directions(ordered),"button secondary",true));
-  const closing=ordered.length && el("section",{class:"journey-end glass wrap"},
-    el("h2",{},s.journeyEnd),el("div",{class:"actions"},chat(),link(s.call,call(),"button secondary")));
+    banner,dayTabs,daySections,ordered.length && link(s.routeLink,directions(ordered),"button secondary",true));
   const planner=el("section",{class:"planner glass wrap"},el("h2",{},s.planner),
     el("p",{},s.tagline),el("div",{class:"actions"},chat(),link(s.call,call(),"button secondary"),
       button(s.shareTrip,shareTrip,"secondary"),trip.can_edit && button(s.customize,toggleEdit,"secondary",{"data-focus":"planner-edit"})));
@@ -196,26 +200,70 @@ function render({first=false}={}) {
     el("a",{href:call(),class:"button secondary floating","aria-label":`${s.call} ${CONTACT_PHONE_DISPLAY}`},contactIcon(false)),
     chat(contactIcon(true),"button whatsapp floating"));
   floating.lastElementChild.setAttribute("aria-label",s.whatsapp);
-  app.replaceChildren(el("main",{class:"trip-main"},hero(trip,journeyDays.flat()[0],count,!state.introSeen),
-    motion.matches || !ordered.length ? null : journey.root,closing,itinerary,planner),floating);
-  state.introSeen=true;
+  const scroll=el("main",{class:"trip-scroll",id:"trip-content",tabindex:0,"aria-label":s.itinerary},
+    el("div",{class:"trip-main"},hero(trip,ordered[0] && decorate(ordered[0],snapshot.places),count),itinerary,planner));
+  app.classList.add("trip-open");
+  app.replaceChildren(scroll,floating);
   if (!first) {
-    const nextTop=itinerary.getBoundingClientRect().top+scrollY;
-    const target=itineraryTop!=null && itineraryTop<=72 ? nextTop-itineraryTop : y;
-    window.scrollTo({top:Math.max(0,target),behavior:"instant"});
+    scroll.scrollTop=previousScroll;
     const focus=previousFocus && [...app.querySelectorAll("[data-focus]")].find(node=>node.dataset.focus===previousFocus);
     focus?.focus({preventScroll:true});
     if (selection && focus instanceof HTMLTextAreaElement) focus.setSelectionRange(...selection);
   }
-  revealObserver=new IntersectionObserver(entries=>{
-    for (const entry of entries) if (entry.isIntersecting) {
-      entry.target.classList.add("seen");
-      revealObserver.unobserve(entry.target);
-    }
-  });
-  if (!motion.matches) revealObserver.observe(planner);
+  observeDays(scroll,dayTabs,daySections);
+  observeStops(scroll);
   updateStatus();
-  scrollFrame();
+}
+
+function observeDays(scroll,tabs,days) {
+  if (!tabs) return;
+  function activate(index) {
+    state.activeDay=index+1;
+    Array.from(tabs.children).forEach((tab,i)=>{
+      if (i===index) tab.setAttribute("aria-current","true");
+      else tab.removeAttribute("aria-current");
+    });
+    const tab=tabs.children[index];
+    if (tab.offsetLeft<tabs.scrollLeft || tab.offsetLeft+tab.offsetWidth>tabs.scrollLeft+tabs.clientWidth) {
+      tabs.scrollLeft=tab.offsetLeft-8;
+    }
+  }
+  activate(Math.min(state.activeDay-1,days.length-1));
+  function watch() {
+    dayObserver?.disconnect();
+    const visible=new Set();
+    const top=tabs.offsetHeight+(parseFloat(getComputedStyle(tabs).top) || 0);
+    dayObserver=new IntersectionObserver(entries=>{
+      for (const entry of entries) {
+        if (entry.isIntersecting) visible.add(entry.target);
+        else visible.delete(entry.target);
+      }
+      const index=days.findIndex(day=>visible.has(day));
+      if (index!==-1) activate(index);
+    },{root:scroll,rootMargin:`-${top}px 0px -16px 0px`});
+    days.forEach(day=>dayObserver.observe(day));
+  }
+  if (typeof ResizeObserver==="function") {
+    tabsResize=new ResizeObserver(watch);
+    tabsResize.observe(scroll);
+  } else watch();
+}
+
+function observeStops(scroll) {
+  if (motion.matches) return;
+  const revealed=state.revealed;
+  revealObserver=new IntersectionObserver((entries,observer)=>{
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const card=entry.target;
+      revealed.add(card.id);
+      card.classList.add("stop-revealed");
+      observer.unobserve(card);
+    }
+  },{root:scroll});
+  scroll.querySelectorAll(".itinerary-stop").forEach(card=>{
+    if (!revealed.has(card.id)) revealObserver.observe(card);
+  });
 }
 
 function contactIcon(chatIcon) {
@@ -242,11 +290,11 @@ function dayList(day,stops,trip,editing,count) {
   const pickup=day===1 && pickupRow(trip);
   return el("section",{class:"itinerary-day",id:`day-${day}`},
     el("header",{class:"itinerary-day-head"},el("h3",{},s.day(day)),
-      trip.start_date && el("span",{class:"muted"},dateLabel(trip.start_date,day-1))),
+      trip.start_date && el("span",{class:"muted"},dateLabel(trip.start_date,day-1)),
+      route && link(s.dayRoute,route,"day-route",true)),
     pickup,
     stops.length ? stops.map((stop,i)=>[stopCard(stop,i,stops,editing,count),editing && add(stop)]) :
-      [el("p",{class:"muted"},s.free),editing && add(null)],
-    route && link(s.dayRoute,route,"button secondary day-route",true));
+      [el("p",{class:"muted"},s.free),editing && add(null)]);
 }
 
 function pickupRow(trip) {
@@ -254,16 +302,25 @@ function pickupRow(trip) {
   const place=trip.pickup_place?.trim();
   if (!time && !place) return null;
   return el("div",{class:"pickup-row glass"},el("span",{class:"pickup-icon"},categoryIcon("drive")),
-    el("div",{},el("strong",{},"Pickup"),el("p",{},[time,place].filter(Boolean).join(" · "))));
+    el("div",{},el("strong",{},time ? `Pickup ${time}` : "Pickup"),place && el("p",{},place)));
 }
 
 function stopCard(stop,index,stops,editing,count) {
   const key=stopKey(stop);
   const photoStop=decorate(stop,state.snapshot.places);
-  return el("article",{class:"itinerary-stop glass",id:"stop-"+key},
-    el("div",{class:"itinerary-summary"},media(photoStop,"stop-thumb"),
-      el("div",{class:"stop-copy"},stop.time_label && el("span",{class:"stop-time"},stop.time_label),
-        el("h4",{},stop.title),el("small",{class:"muted"},categoryLabel(stop.category)))),
+  const source=customerPhoto(photoStop.image_url);
+  const icon=el("span",{class:"stop-icon","aria-hidden":"true"},categoryIcon(stop.category));
+  const local=kannadaName(stop.title);
+  const summary=el("header",{class:"itinerary-summary"},!source && icon,
+    el("div",{class:"stop-copy"},stop.time_label && el("span",{class:"stop-time"},stop.time_label),
+      el("h4",{},stop.title),local && el("span",{class:"stop-local",lang:"kn"},local),
+      el("small",{class:"muted"},categoryLabel(stop.category))));
+  const image=source && photo(source,"",960,600);
+  if (image) {
+    image.className="stop-photo";
+    image.addEventListener("error",()=>{ image.remove(); summary.prepend(icon); },{once:true});
+  }
+  return el("article",{class:"itinerary-stop",id:"stop-"+key},image,summary,
     stop.description && el("p",{},stop.description),
     stop.note && !editing && el("p",{class:"stop-note"},s.yourNote(stop.note)),
     link(s.maps,mapsURL(photoStop),"button secondary",true),
@@ -291,7 +348,7 @@ function toggleEdit() {
   state.editing=true;
   state.visibleDays=grouped(state.draft).length;
   render();
-  jump(document.getElementById("itinerary"));
+  document.getElementById("itinerary")?.scrollIntoView({block:"start"});
 }
 function change(rerender = false) {
   state.revision++;
@@ -396,25 +453,12 @@ async function save(request) {
     if (request === state && followUp) queueSave(0);
   }
 }
-function scrollFrame() {
-  if (!journey || frame || document.hidden) return;
-  frame=requestAnimationFrame(()=>{
-    frame=null;
-    journey?.update();
-    const upper=document.querySelector(".journey-end") || document.querySelector(".itinerary");
-    app.classList.toggle("itinerary-in-view",Boolean(upper && upper.getBoundingClientRect().top<innerHeight*.55));
-  });
-}
 if (!api.configured) app.replaceChildren(setup());
 else {
   addEventListener("hashchange",openTrip);
-  addEventListener("scroll",scrollFrame,{passive:true});
-  addEventListener("resize",scrollFrame,{passive:true});
-  motion.addEventListener("change",()=>{if(state?.snapshot) render();});
   document.addEventListener("visibilitychange",()=>{
-    document.documentElement.classList.toggle("paused",document.hidden);
     if (document.hidden) clearTimeout(pollTimer);
-    else { scrollFrame(); schedulePoll(true); }
+    else schedulePoll(true);
   });
   addEventListener("beforeunload",event => { if (state && dirty()) event.preventDefault(); });
   openTrip();
