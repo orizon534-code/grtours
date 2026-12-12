@@ -63,6 +63,8 @@ textarea { resize:vertical }
 .picker-add { width:5.25rem; min-height:44px; font-size:.875rem; padding-inline:6px; white-space:nowrap; }
 .picker-row-added .picker-add { background:white; color:var(--alert); border-color:var(--alert); }
 .muted { color:var(--ink-soft) }
+.payment-pending { color:#884100 }
+.payment-paid { color:#186343 }
 .stack { display:grid; gap:12px }
 .error { color:var(--alert) }
 [hidden] { display:none!important }

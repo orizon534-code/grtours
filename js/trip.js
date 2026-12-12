@@ -7,6 +7,7 @@ import { svg } from "./scenes.js";
 import { categoryIcon, categoryInfo, categoryLabel } from "./categories.js";
 import { isStay, stayHotel, stayPlace, insertBeforeStay } from "./stay.js";
 import { pickupTime } from "./pickup.js";
+import { formatMoney, paymentBalance, paymentKeys } from "./payment.js";
 import { openPlacePicker } from "./place-picker.js";
 import { kannadaName } from "./kn-names.js";
 import { customerPhoto, mapsURL, directions } from "./journey.js";
@@ -60,7 +61,8 @@ async function openTrip() {
 function samePlan(a,b) {
   return a?.trip.updated_at === b.trip.updated_at &&
     a?.trip.can_edit === b.trip.can_edit && a?.trip.pickup_time === b.trip.pickup_time &&
-    a?.trip.pickup_place === b.trip.pickup_place && JSON.stringify(a?.stops) === JSON.stringify(b.stops);
+    a?.trip.pickup_place === b.trip.pickup_place && paymentKeys.every(key=>a?.trip[key]===b.trip[key]) &&
+    JSON.stringify(a?.stops) === JSON.stringify(b.stops);
 }
 async function refresh(request, initial = false, force = false) {
   if (request !== state || request.fetching) return;
@@ -202,7 +204,7 @@ function render({first=false}={}) {
     chat(contactIcon(true),"button whatsapp floating"));
   floating.lastElementChild.setAttribute("aria-label",s.whatsapp);
   const scroll=el("main",{class:"trip-scroll",id:"trip-content",tabindex:0,"aria-label":s.itinerary},
-    el("div",{class:"trip-main"},hero(trip,ordered[0] && decorate(ordered[0],snapshot.places),count),itinerary,planner));
+    el("div",{class:"trip-main"},hero(trip,ordered[0] && decorate(ordered[0],snapshot.places),count),itinerary,paymentCard(trip),planner));
   app.classList.add("trip-open");
   app.replaceChildren(scroll,floating);
   if (!first) {
@@ -214,6 +216,18 @@ function render({first=false}={}) {
   observeDays(scroll,dayTabs,daySections);
   observeStops(scroll);
   updateStatus();
+}
+
+function paymentCard(trip) {
+  const balance=paymentBalance(trip);
+  if (!balance) return null;
+  const row=(label,value,cls) => el("div",{class:cls},el("dt",{},label),el("dd",{},value));
+  return el("section",{class:"trip-payment wrap","aria-labelledby":"payment-heading"},
+    el("h2",{id:"payment-heading"},"Payment"),
+    el("dl",{},row("Total",formatMoney(balance.total)),row("Received",formatMoney(balance.received)),
+      row("Pending",balance.pending ? formatMoney(balance.pending) : "Paid in full ✓",
+        balance.pending ? "payment-pending" : "payment-paid")),
+    trip.payment_note && el("small",{class:"muted"},trip.payment_note));
 }
 
 function observeDays(scroll,tabs,days) {

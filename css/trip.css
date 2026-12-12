@@ -99,6 +99,12 @@ body { background:#f4f8fc }
 .save-status { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
 .status-chip { padding:4px 8px; border-radius:999px; background:#ebf3fc; font-size:.875rem; font-weight:700 }
 .planner h2 { font-size:clamp(1.25rem,4vw,1.5rem) }
+.trip-payment { margin-top:32px; padding:16px; border:1px solid #d8e4f1; border-radius:20px; background:white; }
+.trip-payment dl { display:grid; gap:8px; margin:0; }
+.trip-payment dl > div { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; }
+.trip-payment dd { margin:0; font-variant-numeric:tabular-nums; }
+.trip-payment dl > :last-child { font-weight:800; }
+.trip-payment small { display:block; margin-top:12px; }
 .floating-contact {
   display:flex; gap:8px; position:fixed; z-index:3;
   right:calc(16px + var(--safe-right)); bottom:calc(16px + var(--safe-bottom));

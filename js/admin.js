@@ -3,6 +3,7 @@ import { CONFIG } from "../config.js";
 import { photoTile } from "./admin-photo.js";
 import { starterPhotoCard } from "./free-photos.js";
 import { pickupTime } from "./pickup.js";
+import { formatMoney, maxPayment, paymentBalance, readPaymentAmount, toPaise } from "./payment.js";
 import { isStay, stayPlace, stayHotel, stayCheckIn, insertBeforeStay } from "./stay.js";
 import { readCoordinates } from "./place-helpers.js";
 import { s, VEHICLES } from "./strings.js";
@@ -159,12 +160,15 @@ function drawTrips() {
   target.replaceChildren(...(rows.length ? rows.map(tripRow) : [el("p",{class:"empty"},trips.length ? s.noTrips : s.emptyTrips)]));
 }
 function tripRow(trip) {
+  const balance=paymentBalance(trip);
   return el("article",{class:"trip-row"},
     el("div",{class:"trip-summary"},button(trip.customer_name || trip.title,() => navigate("trip/"+trip.id),"row-title"),
       trip.customer_name && el("p",{},trip.title),
       el("p",{class:"row-meta muted"},[dateLabel(trip.start_date) || s.pending,`${s.views} ${trip.views ?? 0}`,
         `${s.lastOpened} ${time(trip.last_viewed_at)}`].join(" · ")),
-      edited(trip) && el("span",{class:"badge"},s.changed)),
+      edited(trip) && el("span",{class:"badge"},s.changed),
+      balance && el("span",{class:`badge payment-badge ${balance.pending ? "payment-pending" : "payment-paid"}`},
+        balance.pending ? `Pending ${formatMoney(balance.pending)}` : "Paid ✓")),
     el("div",{class:"row-tools"},switches(trip),
       el("div",{class:"actions"},
         trip.token && link(s.open,tripURL(trip.token,true),"button secondary",true),
@@ -250,7 +254,7 @@ async function newTrip() {
 }
 function makeEditor(trip,stops,activity,days) {
   return {trip:{...trip},stops:sorted(stops).map(stop => ({...stop})),
-    days:Math.max(dayCount(stops),Number(days) || 1),activity,mode:"details",open:new Set(),dirty:false,conflict:false};
+    days:Math.max(dayCount(stops),Number(days) || 1),activity,mode:"details",open:new Set(),paymentEdits:new Set(),dirty:false,conflict:false};
 }
 function mark() {
   editor.dirty = true;
@@ -333,8 +337,77 @@ function editorForm() {
     el("section",{class:"day-editor"},
       Array.from({length:editor.days},(_,i) => editDay(i+1)),
       button(s.addDay,() => { editor.days++; mark(); renderEditor(); },"secondary",{disabled:editor.days >= 60})),
+    paymentForm(editor),
     el("div",{class:"savebar"},el("span",{id:"editor-status",role:"status","aria-live":"polite"},editor.dirty ? s.unsaved : ""),
       el("button",{class:"primary",type:"submit",disabled:editor.conflict || clean},clean ? "Saved ✓" : s.save)));
+}
+function paymentForm(model) {
+  const {trip}=model;
+  const result=el("p",{class:"payment-result full","aria-live":"polite"});
+  const amountText=amount => amount==null || amount==="" ? "" : formatMoney(amount).replace("₹","");
+  const total=amountField("total_amount");
+  const received=amountField("amount_received");
+  const installment=el("input",{type:"text",inputmode:"decimal",oninput:updateInstallment});
+  const add=button("Add",addInstallment,"primary",{disabled:true});
+  installment.addEventListener("keydown",event => {
+    if (event.key!=="Enter") return;
+    event.preventDefault();
+    if (!add.disabled) addInstallment();
+  });
+  showBalance();
+  return el("section",{class:"form-panel admin-payment"},el("h2",{},"Payment"),
+    el("div",{class:"form-grid"},
+      field("Total amount (₹)",total),
+      el("div",{class:"stack compact"},field("Received so far (₹)",received),
+        el("details",{class:"optional-field payment-installment"},el("summary",{},"+ Add payment"),
+          el("div",{class:"payment-installment-entry"},field("Payment amount (₹)",installment),add))),
+      result,
+      field("Payment note (optional)",input(trip.payment_note,value=>update("payment_note",value),
+        {maxlength:300,placeholder:"Advance ₹3,000 by UPI on 10 Dec"}),"full")));
+
+  function amountField(key) {
+    return el("input",{type:"text",inputmode:"decimal",value:amountText(trip[key]),onblur:event => {
+      const amount=readPaymentAmount(event.target.value);
+      if (amount!==null) event.target.value=amountText(amount);
+    },oninput:event => {
+      const amount=readPaymentAmount(event.target.value);
+      event.target.setCustomValidity(amount===null ? `Enter an amount up to ${formatMoney(maxPayment)} with up to two decimal places.` : "");
+      if (amount!==null) update(key,amount);
+      updateInstallment();
+    }});
+  }
+  function update(key,value) {
+    trip[key]=value;
+    model.paymentEdits.add(key);
+    mark();
+    showBalance();
+  }
+  function showBalance() {
+    const balance=paymentBalance(trip);
+    result.hidden=!balance;
+    result.classList.toggle("payment-pending",Boolean(balance?.pending));
+    result.classList.toggle("payment-paid",Boolean(balance && !balance.pending));
+    result.textContent=balance ? balance.pending ? `Pending ${formatMoney(balance.pending)}` : "Paid in full ✓" : "";
+  }
+  function nextReceived() {
+    const amount=readPaymentAmount(installment.value);
+    const current=readPaymentAmount(received.value);
+    if (!(amount>0) || current===null) return null;
+    const next=(toPaise(current)+toPaise(amount))/100;
+    return next<=maxPayment ? next : null;
+  }
+  function updateInstallment() {
+    add.disabled=nextReceived()===null;
+  }
+  function addInstallment() {
+    const next=nextReceived();
+    if (next===null) return;
+    received.value=amountText(next);
+    installment.value="";
+    update("amount_received",next);
+    updateInstallment();
+    installment.focus();
+  }
 }
 function photoField(label,current,onChange,placeName,allowStoredPath=true) {
   return photoTile({label,current,onChange,placeName,upload:api.uploadPhoto,onPending:photoPending,
@@ -519,7 +592,7 @@ async function saveEditor(event) {
   editingControls.forEach(node => { node.disabled=true; });
   document.getElementById("editor-status").textContent = s.saving;
   try {
-    const values = pick(model.trip,tripFields);
+    const values = pick(model.trip,[...tripFields,...model.paymentEdits]);
     if (model.trip.id) {
       delete values.is_active;
       delete values.allow_customer_edit;
